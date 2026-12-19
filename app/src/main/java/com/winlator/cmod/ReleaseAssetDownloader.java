@@ -11,6 +11,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class ReleaseAssetDownloader {
@@ -21,6 +22,8 @@ public class ReleaseAssetDownloader {
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final int MAX_REDIRECTS = 5;
 
     public static void downloadAndVerify(
             String urlStr,
@@ -28,17 +31,49 @@ public class ReleaseAssetDownloader {
             String expectedSha256,
             Listener listener
     ) {
-        Executors.newSingleThreadExecutor().execute(() -> {
-            File partFile = new File(targetFile.getParentFile(), targetFile.getName() + ".part");
+        IO_EXECUTOR.execute(() -> {
+            if (targetFile == null) {
+                postError(listener, "Target file is null");
+                return;
+            }
+
+            File parentDir = targetFile.getParentFile();
+            if (parentDir != null && !parentDir.exists() && !parentDir.mkdirs()) {
+                postError(listener, "Failed to create destination directory");
+                return;
+            }
+
+            File partFile = new File(parentDir, targetFile.getName() + ".part");
             HttpURLConnection conn = null;
             try {
-                URL url = new URL(urlStr);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(15000);
-                conn.setReadTimeout(30000);
-                conn.setRequestProperty("User-Agent", "7lite-OS");
+                String currentUrl = urlStr;
+                int code = -1;
 
-                int code = conn.getResponseCode();
+                for (int hops = 0; hops <= MAX_REDIRECTS; hops++) {
+                    if (conn != null) conn.disconnect();
+                    URL url = new URL(currentUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "7lite-OS");
+
+                    code = conn.getResponseCode();
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM
+                            || code == HttpURLConnection.HTTP_MOVED_TEMP
+                            || code == HttpURLConnection.HTTP_SEE_OTHER
+                            || code == 307
+                            || code == 308) {
+                        String location = conn.getHeaderField("Location");
+                        if (location == null || location.isEmpty()) {
+                            break;
+                        }
+                        currentUrl = new URL(url, location).toString();
+                        continue;
+                    }
+                    break;
+                }
+
                 if (code < 200 || code >= 300) {
                     postError(listener, "HTTP " + code + " downloading asset");
                     return;
@@ -47,10 +82,6 @@ public class ReleaseAssetDownloader {
                 long total = conn.getContentLengthLong();
                 long downloaded = 0;
                 int lastPercent = -1;
-
-                if (targetFile.getParentFile() != null && !targetFile.getParentFile().exists()) {
-                    targetFile.getParentFile().mkdirs();
-                }
 
                 try (InputStream in = conn.getInputStream();
                      FileOutputStream out = new FileOutputStream(partFile)) {
@@ -63,30 +94,35 @@ public class ReleaseAssetDownloader {
                         if (pct != lastPercent) {
                             lastPercent = pct;
                             final long d = downloaded;
-                            MAIN.post(() -> listener.onProgress(pct, d, total));
+                            postProgress(listener, pct, d, total);
                         }
                     }
                     out.flush();
                 }
 
-                if (expectedSha256 != null && !expectedSha256.isEmpty()) {
+                if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
                     String actual = sha256Hex(partFile);
                     if (!actual.equalsIgnoreCase(expectedSha256.trim())) {
-                        partFile.delete();
+                        deleteQuietly(partFile);
                         postError(listener, "SHA-256 mismatch");
                         return;
                     }
                 }
 
-                if (targetFile.exists()) targetFile.delete();
+                if (targetFile.exists()) {
+                    deleteQuietly(targetFile);
+                }
                 if (!partFile.renameTo(targetFile)) {
+                    deleteQuietly(partFile);
                     postError(listener, "Failed to finalize downloaded asset");
                     return;
                 }
 
-                MAIN.post(() -> listener.onCompleted(targetFile));
+                MAIN.post(() -> {
+                    if (listener != null) listener.onCompleted(targetFile);
+                });
             } catch (Exception e) {
-                partFile.delete();
+                deleteQuietly(partFile);
                 postError(listener, e.getMessage() != null ? e.getMessage() : "Download failed");
             } finally {
                 if (conn != null) conn.disconnect();
@@ -94,8 +130,21 @@ public class ReleaseAssetDownloader {
         });
     }
 
+    private static void postProgress(Listener listener, int pct, long downloaded, long total) {
+        if (listener == null) return;
+        MAIN.post(() -> listener.onProgress(pct, downloaded, total));
+    }
+
     private static void postError(Listener listener, String reason) {
+        if (listener == null) return;
         MAIN.post(() -> listener.onError(reason));
+    }
+
+    private static void deleteQuietly(File file) {
+        if (file != null && file.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        }
     }
 
     private static String sha256Hex(File file) throws Exception {
