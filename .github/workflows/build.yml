@@ -42,6 +42,9 @@ jobs:
             curl -fsSL https://github.com/libsdl-org/SDL/archive/refs/tags/release-2.30.10.tar.gz -o /tmp/sdl2.tar.gz
             tar -xzf /tmp/sdl2.tar.gz --strip-components=1 -C app/src/main/cpp/sdl2
           fi
+          # SDL2 ships its own gradle-wrapper.jar (unknown to Gradle's
+          # wrapper validation). The app build doesn't use it, so remove it.
+          find app/src/main/cpp -name 'gradle-wrapper.jar' -delete
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
