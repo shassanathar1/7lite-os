@@ -171,7 +171,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return;
         }
 
-        // Shell-First boot: always show win7_desktop.html immediately
         mountShellFirstUi();
     }
 
