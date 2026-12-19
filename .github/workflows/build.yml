@@ -55,11 +55,10 @@ jobs:
           fi
           ls -lh dist_assets || true
 
-      - name: Repair or validate drawable PNGs
+            - name: Repair or validate drawable PNGs
         run: |
           set -euo pipefail
-          for f in app/src/main/res/drawable/ab_gear_*.png; do
-            [ -f "$f" ] || continue
+          find app/src/main/res -path '*/drawable*/*.png' -type f -print0 | while IFS= read -r -d '' f; do
             if ! file "$f" | grep -qi 'PNG image data'; then
               echo "Invalid PNG header: $f ($(file -b "$f"))"
               convert -size 48x48 xc:none "$f"
@@ -72,6 +71,7 @@ jobs:
               mv "${f}.fixed" "$f"
             fi
           done
+
 
       - name: Build Android APK
         run: |
