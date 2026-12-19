@@ -30,11 +30,13 @@ jobs:
       - name: Stage heavy assets out of APK
         run: |
           set -euo pipefail
-          mkdir -p dist_assets app/src/main/assets/contents
-          # --backup=numbered avoids silent overwrite if two files share a name
-          find app/src/main/assets/contents -maxdepth 2 -type f \
-            \( -name "*.wcp" -o -name "*.tar*" -o -name "*.xz" -o -name "*.zst" -o -name "*.7z" \) \
-            -print0 | xargs -0 -r mv --backup=numbered -t dist_assets/
+          mkdir -p dist_assets app/src/main/assets
+          # Move every file over 5 MB out of the APK, at any depth, any extension.
+          # The app downloads these on first run (see manifest.json).
+          find app/src/main/assets -type f -size +5M -print0 \
+            | xargs -0 -r mv -n -t dist_assets/
+          # Same for big native-lib payloads that are really data
+          find app/src/main/jniLibs -type f -size +50M 2>/dev/null || true
           ls -lh dist_assets || true
 
       - uses: actions/setup-java@v4
@@ -65,6 +67,19 @@ jobs:
           done
           echo "assembleDebug failed after 3 attempts" >&2
           exit 1
+
+      - name: Check APK is actually slim
+        run: |
+          set -euo pipefail
+          APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
+          SIZE_MB=$(( $(stat -c%s "$APK_SRC") / 1024 / 1024 ))
+          echo "APK size: ${SIZE_MB} MB"
+          echo "Largest files inside the APK:"
+          unzip -lv "$APK_SRC" | sort -k1 -nr | head -15
+          if [ "$SIZE_MB" -gt 120 ]; then
+            echo "APK is still too large (${SIZE_MB} MB > 120 MB)" >&2
+            exit 1
+          fi
 
       - name: Package APK, checksums, and manifest.json
         env:
