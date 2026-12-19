@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -18,6 +19,7 @@ import android.text.SpannableString;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ForegroundColorSpan;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,7 +28,9 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.IntRange;
@@ -113,7 +117,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private FrameLayout shellHost;
     private WebView win7WebView;
     private final AtomicBoolean shellLoaded = new AtomicBoolean(false);
+    private final AtomicBoolean shellLoadFailed = new AtomicBoolean(false);
     private final AtomicBoolean bootstrapStarted = new AtomicBoolean(false);
+    private final List<String> pendingJsQueue = new ArrayList<>();
     private volatile boolean isBootstrappingContainer = false;
     private boolean shellShown = false;
 
@@ -176,6 +182,13 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @SuppressLint("SetJavaScriptEnabled")
     private void mountShellFirstUi() {
+        shellLoaded.set(false);
+        shellLoadFailed.set(false);
+        shellShown = false;
+        synchronized (pendingJsQueue) {
+            pendingJsQueue.clear();
+        }
+
         shellHost = new FrameLayout(this);
         shellHost.setBackgroundColor(Color.parseColor("#041124"));
 
@@ -204,10 +217,21 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
         win7WebView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                shellLoaded.set(false);
+                shellLoadFailed.set(false);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (shellLoadFailed.get() || url == null || !url.contains("win7_desktop.html")) {
+                    return;
+                }
                 shellLoaded.set(true);
                 shellShown = true;
+                flushPendingJs();
                 if (bootstrapStarted.compareAndSet(false, true)) {
                     if (!requestAppPermissions()) {
                         startReleaseManifestAndBootstrap();
@@ -218,7 +242,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 super.onReceivedError(view, errorCode, description, failingUrl);
-                notifyShellError("WebView error " + errorCode + ": " + description);
+                shellLoaded.set(false);
+                shellLoadFailed.set(true);
+                shellShown = false;
+                showShellLoadFailure("WebView error " + errorCode + ": " + description);
             }
         });
 
@@ -228,6 +255,44 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         ));
         setContentView(shellHost);
         win7WebView.loadUrl(SHELL_ASSET_URL);
+    }
+
+    private void showShellLoadFailure(String reason) {
+        runOnUiThread(() -> {
+            if (shellHost == null) return;
+            shellHost.removeAllViews();
+
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setGravity(Gravity.CENTER);
+            box.setPadding(48, 48, 48, 48);
+
+            TextView title = new TextView(this);
+            title.setText("Windows 7 Shell Failed to Load");
+            title.setTextColor(Color.WHITE);
+            title.setTextSize(18f);
+
+            TextView msg = new TextView(this);
+            msg.setText(reason);
+            msg.setTextColor(Color.parseColor("#FFD1A6"));
+            msg.setPadding(0, 16, 0, 24);
+
+            Button retry = new Button(this);
+            retry.setText("Reload Windows 7 Shell");
+            retry.setOnClickListener(v -> {
+                bootstrapStarted.set(false);
+                isBootstrappingContainer = false;
+                mountShellFirstUi();
+            });
+
+            box.addView(title);
+            box.addView(msg);
+            box.addView(retry);
+            shellHost.addView(box, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+            ));
+        });
     }
 
     private void mountStockDrawerUi(int menuItemId, boolean isBackArrow) {
@@ -263,7 +328,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return;
         }
 
-        notifyShellProgress(5, "Checking 7lite OS release manifest...");
+        notifyShellProgress(5, "Checking 7lite OS release manifest...", RELEASE_TAG, "Manifest");
         ioExecutor.execute(() -> {
             try {
                 List<AssetEntry> assets = fetchManifestAssets(MANIFEST_URL);
@@ -352,13 +417,14 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                     @Override
                     public void onProgress(int percent, long downloadedBytes, long totalBytes) {
                         int scaled = percent >= 0 ? basePct + ((percent * spanPct) / 100) : basePct;
-                        String label = String.format(
+                        String detail = String.format(
                                 Locale.US,
-                                "Downloading %s (%.1f MB)",
-                                entry.fileName,
+                                "Asset %d/%d • %.1f MB downloaded",
+                                index + 1,
+                                assets.size(),
                                 downloadedBytes / (1024.0 * 1024.0)
                         );
-                        notifyShellProgress(scaled, label);
+                        notifyShellProgress(scaled, "Downloading " + entry.fileName, detail, "Download");
                     }
 
                     @Override
@@ -379,7 +445,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         if (isBootstrappingContainer) return;
         isBootstrappingContainer = true;
 
-        notifyShellProgress(92, "Preparing 7lite OS runtime...");
+        notifyShellProgress(
+                92,
+                "Preparing Wine & ImageFs...",
+                "Checking container prefix & Turnip + DXVK",
+                "Runtime"
+        );
         ImageFsInstaller.installIfNeeded(this, () ->
             checkForAndInstallAssetContents(() -> {
                 List<Container> containers = containerManager.getContainers();
@@ -420,12 +491,27 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
 
         Container active = containers.get(0);
-        File containerRoot = active.getRootDir();
+        File containerRoot = resolveContainerRootDir(active);
         runOnUiThread(() -> {
             rebindBridge(active.id, containerRoot);
             notifyContainerReady(active.id, containerRoot);
             maybePromptAllFilesAccess();
         });
+    }
+
+    @Nullable
+    private File resolveContainerRootDir(@NonNull Container container) {
+        String[] methodNames = {"getRootDir", "getRootDirectory", "getContainerDir", "getDir"};
+        for (String name : methodNames) {
+            try {
+                Object value = container.getClass().getMethod(name).invoke(container);
+                if (value instanceof File) {
+                    return (File) value;
+                }
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
+        return new File(new File(getFilesDir(), "containers"), "container_" + container.id);
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -436,9 +522,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         win7WebView.addJavascriptInterface(new Lite7Bridge(this, containerId, root), "Lite7Bridge");
     }
 
-    private void notifyShellProgress(int pct, String label) {
+    private void notifyShellProgress(int pct, String label, String detail, String stage) {
         String js = "window.onAssetDownloadProgress && window.onAssetDownloadProgress("
-                + pct + "," + JSONObject.quote(label) + ");";
+                + pct + ","
+                + JSONObject.quote(label) + ","
+                + JSONObject.quote(detail) + ","
+                + JSONObject.quote(stage) + ");";
         evalJs(js);
     }
 
@@ -449,6 +538,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     }
 
     private void notifyContainerReady(int containerId, @Nullable File containerRoot) {
+        if (!shellLoaded.get() || shellLoadFailed.get()) {
+            Log.w(TAG, "Skipping onContainerReady: Windows 7 shell is not loaded");
+            return;
+        }
         JSONObject info = new JSONObject();
         try {
             info.put("containerId", DEFAULT_CONTAINER_NAME);
@@ -462,11 +555,28 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         evalJs(js);
     }
 
+    private void flushPendingJs() {
+        if (win7WebView == null || !shellLoaded.get() || shellLoadFailed.get()) return;
+        List<String> copy;
+        synchronized (pendingJsQueue) {
+            copy = new ArrayList<>(pendingJsQueue);
+            pendingJsQueue.clear();
+        }
+        for (String script : copy) {
+            win7WebView.evaluateJavascript(script, null);
+        }
+    }
+
     private void evalJs(String js) {
         runOnUiThread(() -> {
-            if (win7WebView != null && shellLoaded.get()) {
-                win7WebView.evaluateJavascript(js, null);
+            if (win7WebView == null || shellLoadFailed.get()) return;
+            if (!shellLoaded.get()) {
+                synchronized (pendingJsQueue) {
+                    pendingJsQueue.add(js);
+                }
+                return;
             }
+            win7WebView.evaluateJavascript(js, null);
         });
     }
 
@@ -670,7 +780,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @Override
     public void onBackPressed() {
-        if (win7WebView != null && shellShown) {
+        if (win7WebView != null && shellShown && shellLoaded.get()) {
             if (win7WebView.canGoBack()) {
                 win7WebView.goBack();
             } else {
