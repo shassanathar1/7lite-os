@@ -60,33 +60,51 @@ jobs:
         env:
           TAG_NAME: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
         run: |
+          set -euo pipefail
           APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
           test -n "$APK_SRC"
           cp "$APK_SRC" 7lite-os.apk
           ls -lh 7lite-os.apk
 
-          python3 - <<'PY'
-          import hashlib, json, os, pathlib
+          cat <<'EOF' > make_manifest.py
+import hashlib, json, os, pathlib
 
-          tag = os.environ["TAG_NAME"]
-          base_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
-          assets = []
+tag = os.environ["TAG_NAME"]
+repo = os.environ["GITHUB_REPOSITORY"]
+base_url = f"https://github.com/{repo}/releases/download/{tag}"
+assets = []
 
-          for p in sorted(pathlib.Path("dist_assets").glob("*")):
-              if not p.is_file():
-                  continue
-              h = hashlib.sha256(p.read_bytes()).hexdigest()
-              sha_path = pathlib.Path(f"{p.name}.sha256")
-              sha_path.write_text(f"{h}  {p.name}\n")
-              assets.append({
-                  "fileName": p.name,
-                  "sizeBytes": p.stat().st_size,
-                  "sha256": h,
-                  "downloadUrl": f"{base_url}/{p.name}"
-              })
+dist_dir = pathlib.Path("dist_assets")
+if dist_dir.exists():
+    for p in sorted(dist_dir.glob("*")):
+        if not p.is_file():
+            continue
+        h = hashlib.sha256(p.read_bytes()).hexdigest()
+        sha_path = pathlib.Path(f"{p.name}.sha256")
+        sha_path.write_text(f"{h}  {p.name}\n")
+        assets.append({
+            "fileName": p.name,
+            "sizeBytes": p.stat().st_size,
+            "sha256": h,
+            "downloadUrl": f"{base_url}/{p.name}",
+        })
 
-          manifest = {
-              "version": tag,
-              "assets": assets
-          }
-          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent
+manifest = {"version": tag, "assets": assets}
+pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+EOF
+          python3 make_manifest.py
+          ls -lh manifest.json
+
+      - name: Create release and upload artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
+        run: |
+          FILES=(7lite-os.apk manifest.json)
+          for f in dist_assets/* *.sha256; do
+            [ -e "$f" ] && FILES+=("$f")
+          done
+          gh release create "$TAG_NAME" "${FILES[@]}" \
+            --repo "${{ github.repository }}" \
+            --title "7lite OS ${TAG_NAME}" \
+            --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
