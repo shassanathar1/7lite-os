@@ -6,11 +6,6 @@ on:
         description: "Release tag for APK and split assets (default: build-<run_number>)"
         required: false
         default: ""
-      update_latest_release:
-        description: "Also publish/update the floating 'latest' release for first-run downloads"
-        type: boolean
-        required: false
-        default: true
 
 permissions:
   contents: write
@@ -37,11 +32,8 @@ jobs:
           set -euo pipefail
           mkdir -p dist_assets app/src/main/assets
           test -f app/src/main/assets/win7_desktop.html
-          # Move every file over 5 MB out of the APK, at any depth, any extension.
-          # The app downloads these on first run (see manifest.json).
           find app/src/main/assets -type f -size +5M -print0 \
             | xargs -0 -r mv -n -t dist_assets/
-          # Same for big native-lib payloads that are really data
           find app/src/main/jniLibs -type f -size +50M 2>/dev/null || true
           ls -lh dist_assets || true
 
@@ -80,8 +72,6 @@ jobs:
           APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
           SIZE_MB=$(( $(stat -c%s "$APK_SRC") / 1024 / 1024 ))
           echo "APK size: ${SIZE_MB} MB"
-          echo "Largest files inside the APK:"
-          # Write to a file first: piping into `head` under pipefail kills sort with SIGPIPE
           unzip -lv "$APK_SRC" | sort -k1 -nr > /tmp/apk_files.txt || true
           head -15 /tmp/apk_files.txt
           if [ "$SIZE_MB" -gt 120 ]; then
@@ -146,7 +136,7 @@ PY
           retention-days: 7
           if-no-files-found: warn
 
-      - name: Create or update tagged release and upload artifacts
+      - name: Create or update release and upload artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -168,43 +158,4 @@ PY
               --target "$GITHUB_SHA" \
               --title "7lite OS ${TAG_NAME}" \
               --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
-          fi
-
-      - name: Publish or update floating latest release
-        if: ${{ inputs.update_latest_release }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-import json, os, pathlib
-
-repo = os.environ["REPO"]
-data = json.loads(pathlib.Path("manifest.json").read_text())
-for a in data.get("assets", []):
-    name = a.get("fileName", "")
-    if name:
-        a["downloadUrl"] = f"https://github.com/{repo}/releases/download/latest/{name}"
-data["version"] = "latest"
-pathlib.Path("manifest.json").write_text(json.dumps(data, indent=2) + "\n")
-PY
-
-          rm -rf release_upload_latest
-          mkdir -p release_upload_latest
-          cp 7lite-os.apk manifest.json release_upload_latest/
-          shopt -s nullglob
-          for f in dist_assets/* *.sha256; do
-            cp "$f" release_upload_latest/
-          done
-
-          if gh release view "latest" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "latest" release_upload_latest/* --repo "$REPO" --clobber
-          else
-            gh release create "latest" release_upload_latest/* \
-              --repo "$REPO" \
-              --target "$GITHUB_SHA" \
-              --latest \
-              --title "7lite OS Latest" \
-              --notes "Floating latest release matching MainActivity and FirstRunDownloader manifest URL."
           fi
