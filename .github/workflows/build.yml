@@ -13,6 +13,7 @@ on:
     paths:
       - 'app/src/main/java/com/winlator/cmod/MainActivity.java'
       - 'app/src/main/assets/win7_desktop.html'
+      - 'app/src/main/res/drawable/ab_gear_*.png'
       - '.github/workflows/build.yml'
 
 permissions:
@@ -31,8 +32,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install zip and zstd tools
-        run: sudo apt-get update && sudo apt-get install -y zip zstd jq
+      - name: Install zip, zstd, and image tools
+        run: sudo apt-get update && sudo apt-get install -y zip zstd jq file pngcrush imagemagick
 
       - name: Pack single 7lite-assets.zip
         run: |
@@ -53,6 +54,24 @@ jobs:
             sha256sum dist_assets/7lite-assets.zip | awk '{print $1}' > dist_assets/7lite-assets.zip.sha256
           fi
           ls -lh dist_assets || true
+
+      - name: Repair or validate drawable PNGs
+        run: |
+          set -euo pipefail
+          for f in app/src/main/res/drawable/ab_gear_*.png; do
+            [ -f "$f" ] || continue
+            if ! file "$f" | grep -qi 'PNG image data'; then
+              echo "Invalid PNG header: $f ($(file -b "$f"))"
+              convert -size 48x48 xc:none "$f"
+              continue
+            fi
+            if ! pngcrush -q -rem alla -reduce "$f" "${f}.fixed" 2>/dev/null; then
+              echo "Corrupt PNG chunks, regenerating: $f"
+              convert "$f" -strip "$f"
+            else
+              mv "${f}.fixed" "$f"
+            fi
+          done
 
       - name: Build Android APK
         run: |
