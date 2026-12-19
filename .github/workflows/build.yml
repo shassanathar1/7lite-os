@@ -146,11 +146,10 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
-      - name: Create or update release and upload artifacts
+      - name: Create or update tagged release and upload artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          UPDATE_LATEST: ${{ inputs.update_latest_release }}
         run: |
           set -euo pipefail
           FILES=(7lite-os.apk manifest.json)
@@ -170,33 +169,40 @@ jobs:
               --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
           fi
 
-          if [ "$UPDATE_LATEST" = "true" ]; then
-            LATEST_TAG="latest"
-            MANIFEST_FOR_LATEST="manifest.json"
-            python3 - <<'PY'
-            import json, pathlib
-            data = json.loads(pathlib.Path("manifest.json").read_text())
-            repo = __import__("os").environ["REPO"]
-            for a in data.get("assets", []):
-                name = a.get("fileName", "")
-                if name:
-                    a["downloadUrl"] = f"https://github.com/{repo}/releases/download/latest/{name}"
-            data["version"] = "latest"
-            pathlib.Path("manifest.latest.json").write_text(json.dumps(data, indent=2) + "\n")
-            PY
-            cp manifest.latest.json manifest.json
-            FILES=(7lite-os.apk manifest.json)
-            for f in dist_assets/* *.sha256; do
-              FILES+=("$f")
-            done
-            if gh release view "$LATEST_TAG" --repo "$REPO" >/dev/null 2>&1; then
-              gh release upload "$LATEST_TAG" "${FILES[@]}" --repo "$REPO" --clobber
-            else
-              gh release create "$LATEST_TAG" "${FILES[@]}" \
-                --repo "$REPO" \
-                --target "$GITHUB_SHA" \
-                --latest \
-                --title "7lite OS Latest" \
-                --notes "Floating latest release matching MainActivity and FirstRunDownloader manifest URL."
-            fi
+      - name: Publish or update floating latest release
+        if: inputs.update_latest_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+import json, os, pathlib
+
+repo = os.environ["REPO"]
+data = json.loads(pathlib.Path("manifest.json").read_text())
+for a in data.get("assets", []):
+    name = a.get("fileName", "")
+    if name:
+        a["downloadUrl"] = f"https://github.com/{repo}/releases/download/latest/{name}"
+data["version"] = "latest"
+pathlib.Path("manifest.json").write_text(json.dumps(data, indent=2) + "\n")
+PY
+
+          FILES=(7lite-os.apk manifest.json)
+          shopt -s nullglob
+          for f in dist_assets/* *.sha256; do
+            FILES+=("$f")
+          done
+
+          if gh release view "latest" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "latest" "${FILES[@]}" --repo "$REPO" --clobber
+          else
+            gh release create "latest" "${FILES[@]}" \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --latest \
+              --title "7lite OS Latest" \
+              --notes "Floating latest release matching MainActivity and FirstRunDownloader manifest URL."
           fi
+          
