@@ -137,6 +137,7 @@ canvas{flex:1;width:100%;min-height:0;touch-action:none;background:#fff}
 const $ = s => document.querySelector(s);
 const STORE_KEY = "lite7_os_state_v1";
 const BRIDGE = window.Lite7Bridge || null;
+const cloneObj = v => JSON.parse(JSON.stringify(v));
 
 const SVG_ICONS = {
   pc: `<svg viewBox="0 0 48 48"><rect x="6" y="7" width="36" height="24" rx="2" fill="#2c6fb8" stroke="#0d2b4d" stroke-width="2"/><rect x="9" y="10" width="30" height="18" fill="#8ad4ff"/><rect x="19" y="31" width="10" height="6" fill="#9fb5cc"/><rect x="13" y="37" width="22" height="4" rx="1" fill="#6f87a1"/></svg>`,
@@ -193,11 +194,11 @@ const DEFAULT_STATE = {
 function loadState() {
   try {
     const raw = BRIDGE?.loadConfig ? BRIDGE.loadConfig() : localStorage.getItem(STORE_KEY);
-    if (!raw) return structuredClone(DEFAULT_STATE);
+    if (!raw) return cloneObj(DEFAULT_STATE);
     const parsed = JSON.parse(raw);
     return { ...DEFAULT_STATE, ...parsed, desktopIcons: parsed.desktopIcons || DEFAULT_STATE.desktopIcons };
   } catch {
-    return structuredClone(DEFAULT_STATE);
+    return cloneObj(DEFAULT_STATE);
   }
 }
 
@@ -679,15 +680,6 @@ window.onContainerReady = info => {
   $("#boot").classList.add("hidden");
 };
 
-setWp(STATE.wallpaper);
-applyDisplayConfig();
-mkIcons();
-renderStart("");
-tick();
-setInterval(tick, 1000);
-
-// Standalone browser fallback: hide boot overlay quickly if no native bridge is attached
-if (!BRIDGE) setTimeout(() => $("#boot").classList.add("hidden"), 650);
 window.onAssetDownloadProgress = (pct, label) => {
   const boot = $("#boot");
   const bar = $(".boot-bar i");
@@ -700,6 +692,34 @@ window.onAssetDownloadProgress = (pct, label) => {
   if (msg && label) msg.textContent = label;
 };
 
+window.onAssetDownloadError = msgText => {
+  const boot = $("#boot");
+  const sub = $("#boot-sub");
+  const msg = $("#boot-msg");
+  if (boot) boot.classList.remove("hidden");
+  if (msg) msg.textContent = msgText || "Asset download failed.";
+  if (sub) {
+    sub.textContent = "Tap to continue in shell";
+    sub.style.display = "block";
+  }
+};
+
+window.onerror = (message, source, lineno) => {
+  const msg = $("#boot-msg");
+  if (msg && !$("#boot")?.classList.contains("hidden")) {
+    msg.textContent = `Shell error (line ${lineno}): ${message}`;
+  }
+};
+
+setWp(STATE.wallpaper);
+applyDisplayConfig();
+mkIcons();
+renderStart("");
+tick();
+setInterval(tick, 1000);
+
+// Standalone browser fallback: hide boot overlay quickly if no native bridge is attached
+if (!BRIDGE) setTimeout(() => $("#boot").classList.add("hidden"), 650);
 </script>
 </body>
 </html>
