@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>7lite OS — Windows 7 Desktop</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b5fa8">
+<style>
+:root{
+  --glass:rgba(120,185,235,.74);
+  --glass-off:rgba(182,210,232,.68);
+  --accent:#2b7fd4;
+  --safe-t:env(safe-area-inset-top,0px);
+  --safe-b:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;background:#041124;font:12px "Segoe UI",Tahoma,Arial,sans-serif;user-select:none;touch-action:manipulation}
+#desk{position:relative;width:100%;height:100%;margin:0 auto;overflow:hidden;background:radial-gradient(ellipse at 70% 28%,#86d5ff 0,#2a8fd8 30%,#0e4f9c 62%,#06224d 100%)}
+#desk::before{content:"";position:absolute;inset:0;pointer-events:none;background:conic-gradient(from 205deg at 72% 36%,transparent,rgba(255,255,255,.2),transparent 13%,rgba(255,255,255,.11) 22%,transparent 34%)}
+#icons{position:absolute;left:8px;top:8px;display:flex;flex-direction:column;flex-wrap:wrap;align-content:flex-start;height:calc(100% - 54px);gap:4px}
+.ic{width:78px;padding:6px 3px;text-align:center;color:#fff;text-shadow:0 1px 3px #000,0 0 4px #000;border:1px solid transparent;border-radius:3px;cursor:default}
+.ic:hover,.ic.sel{background:rgba(255,255,255,.22);border-color:rgba(255,255,255,.48);box-shadow:0 0 0 1px rgba(140,210,255,.35) inset}
+.ic svg{width:34px;height:34px;display:block;margin:0 auto 3px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.55))}
+.ic span{display:block;word-break:break-word;line-height:1.2}
+.ic span[contenteditable=true]{-webkit-user-select:text;user-select:text;background:#fff;color:#000;text-shadow:none;outline:1px solid #39f;border-radius:1px;padding:0 2px}
+
+.win{position:absolute;display:flex;flex-direction:column;min-width:260px;min-height:160px;background:var(--glass);backdrop-filter:blur(10px);border:1px solid #173659;border-radius:7px 7px 0 0;box-shadow:0 0 0 1px rgba(255,255,255,.65) inset,0 10px 32px rgba(0,0,0,.58);padding:0 6px 6px}
+.win.off{background:var(--glass-off);box-shadow:0 0 0 1px rgba(255,255,255,.42) inset,0 4px 14px rgba(0,0,0,.38)}
+.win.max{inset:var(--safe-t) 0 40px 0!important;width:auto!important;height:auto!important;border-radius:0}
+.win.min{display:none}
+.tb{display:flex;align-items:center;height:30px;padding-left:3px;cursor:default;touch-action:none}
+.tb span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#061426;text-shadow:0 0 8px #fff,0 0 8px #fff,0 0 4px #fff;font-size:12px;font-weight:500}
+.wb{display:flex;margin-top:-6px}
+.wb i{font-style:normal;width:28px;height:19px;line-height:17px;text-align:center;color:#fff;font-size:11px;border:1px solid #263c59;background:linear-gradient(#d7e7f7,#7da3cd 48%,#4a7cb5 52%,#84aee0);text-shadow:0 0 2px #0b2442}
+.wb i:first-child{border-radius:0 0 0 4px}
+.wb i.x{width:46px;border-radius:0 0 4px 0;background:linear-gradient(#f0b2a3,#cf5a43 48%,#a82811 52%,#de6650)}
+.wb i:hover{filter:brightness(1.18)}
+.rsz{position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;touch-action:none}
+
+.body{flex:1;background:#fff;border:1px solid #53769c;overflow:hidden;position:relative;display:flex;flex-direction:column;min-height:0;color:#000}
+.menu{background:linear-gradient(#fcfdff,#e6eef8);border-bottom:1px solid #c5d0de;padding:3px 6px;display:flex;gap:10px;align-items:center;color:#222;flex-wrap:wrap}
+.menu button{background:transparent;border:1px solid transparent;border-radius:2px;padding:2px 6px;font:12px "Segoe UI",sans-serif;color:#111}
+.menu button:hover:not(:disabled){background:#dcebfa;border-color:#8ec2f0}
+.menu button:disabled{opacity:.45}
+.addr{flex:1;min-width:140px;background:#fff;border:1px solid #9db2c9;border-radius:2px;padding:2px 6px;font:12px "Segoe UI",sans-serif}
+.body textarea{flex:1;border:0;outline:0;resize:none;padding:6px;font:13px Consolas,monospace;user-select:text}
+
+.exp{display:flex;flex:1;min-height:0}
+.nav{width:34%;max-width:185px;background:#eef3fa;border-right:1px solid #ccd;padding:6px;line-height:22px;overflow:auto}
+.nav b{display:block;color:#2c5282;margin-top:4px}
+.nav u{display:block;text-decoration:none;padding:1px 6px;border-radius:2px;cursor:default}
+.nav u:hover,.nav u.active{background:#d4e8fc;color:#0b315c}
+.files{flex:1;padding:8px;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;overflow:auto}
+.file-item{width:88px;text-align:center;padding:5px 4px;border:1px solid transparent;border-radius:3px;cursor:default}
+.file-item:hover,.file-item.sel{background:#e5f3ff;border-color:#7fb9e8}
+.file-item b{display:block;font-size:28px;font-weight:400;line-height:34px}
+.file-item small{display:block;word-break:break-word;line-height:1.15}
+
+.calc{padding:8px;background:#e9eef5;height:100%;display:flex;flex-direction:column}
+.calc output{display:block;background:#fff;border:1px solid #7a8da8;text-align:right;font:22px Consolas,monospace;padding:6px;margin-bottom:6px;overflow:hidden}
+.calc .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;flex:1}
+.calc button,.dlg button,.set button{font:13px "Segoe UI",sans-serif;padding:8px 12px;border:1px solid #707070;border-radius:3px;background:linear-gradient(#f6f6f6 45%,#dcdcdc 50%,#c9c9c9);cursor:default}
+.calc button:active,.dlg button:active,.set button:active{background:linear-gradient(#c4dff7,#92bfe6)}
+.pal{display:flex;gap:4px;padding:4px 6px;background:#e9eef5;border-bottom:1px solid #bbc;align-items:center}
+.pal i{width:20px;height:20px;border:1px solid #333;border-radius:2px}
+canvas{flex:1;width:100%;min-height:0;touch-action:none;background:#fff}
+.dlg{padding:16px;text-align:center;background:#f0f0f0;height:100%}
+
+#tray{position:absolute;left:0;right:0;bottom:0;height:40px;display:flex;align-items:center;background:linear-gradient(rgba(150,205,245,.82),rgba(36,92,158,.92) 48%,rgba(13,47,96,.97) 52%,rgba(58,124,192,.92));backdrop-filter:blur(12px);border-top:1px solid rgba(255,255,255,.68);box-shadow:0 -1px 0 rgba(0,0,0,.45);z-index:9999}
+#orb{width:46px;height:46px;margin:-6px 6px 0 4px;border-radius:50%;border:1px solid #0a2a50;background:radial-gradient(circle at 50% 25%,#d6f0ff,#3d9be0 45%,#0e5fb3 75%,#093a75);box-shadow:0 0 10px #6cf,0 0 0 2px rgba(255,255,255,.3) inset;display:grid;place-items:center;font-size:21px;color:#fff;flex:none}
+#orb:hover{filter:brightness(1.18)}
+#tasks{flex:1;display:flex;gap:3px;overflow:hidden;padding:0 3px}
+.tk{width:146px;max-width:30%;height:32px;line-height:30px;padding:0 8px;color:#fff;text-shadow:0 0 3px #000;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:1px solid rgba(0,0,0,.55);border-radius:3px;background:linear-gradient(rgba(255,255,255,.28),rgba(255,255,255,.08) 50%,rgba(0,0,0,.12) 52%,rgba(255,255,255,.12));box-shadow:0 0 0 1px rgba(255,255,255,.28) inset}
+.tk.on{background:linear-gradient(rgba(255,255,255,.52),rgba(180,220,255,.32) 50%,rgba(120,180,240,.32) 52%,rgba(200,230,255,.42))}
+.tk.min{opacity:.78;border-style:dashed}
+#status-pill{color:#e6f4ff;font-size:11px;padding:0 8px;border-left:1px solid rgba(255,255,255,.22);white-space:nowrap}
+#clock{color:#fff;text-align:center;padding:0 12px;font-size:11.5px;line-height:14px;text-shadow:0 0 3px #000;border-left:1px solid rgba(255,255,255,.28);height:100%;display:flex;flex-direction:column;justify-content:center}
+
+#start{position:absolute;left:3px;bottom:40px;width:min(410px,calc(100% - 6px));display:none;z-index:9998;background:rgba(115,180,232,.9);backdrop-filter:blur(14px);border:1px solid #14345a;border-radius:8px 8px 0 0;box-shadow:0 0 0 1px rgba(255,255,255,.65) inset,0 8px 24px rgba(0,0,0,.62);padding:5px}
+#start.open{display:block}
+.search-wrap{padding:0 2px 5px}
+.search-wrap input{width:100%;padding:6px 8px;border:1px solid #355c87;border-radius:3px;font:12px "Segoe UI",sans-serif;background:#fff}
+.sm{display:flex;gap:4px}
+.sl{flex:1.35;background:#fff;border:1px solid #8aa;border-radius:4px;padding:4px;max-height:280px;overflow:auto}
+.sr{flex:1;padding:6px 8px;color:#fff;text-shadow:0 0 3px #036}
+.sl div,.sr div{padding:6px;border-radius:3px;border:1px solid transparent;color:#222;cursor:default}
+.sr div{color:#fff;text-shadow:0 0 3px #036}
+.sl div:hover{background:linear-gradient(#e9f4fd,#c4e0f7);border-color:#8fc4ee}
+.sr div:hover{background:rgba(255,255,255,.25);border-color:rgba(255,255,255,.5)}
+.sd{display:flex;gap:6px;margin-top:6px;padding:0 2px}
+.sd div{padding:6px 12px;color:#fff;text-shadow:0 0 3px #000;border:1px solid #14345a;border-radius:3px;background:linear-gradient(#5f8fc4,#244f86 50%,#173c70 52%,#2c5d98);cursor:default}
+
+.cm{position:absolute;z-index:99990;min-width:210px;background:#f2f2f2;border:1px solid #979797;box-shadow:2px 2px 6px rgba(0,0,0,.45);padding:2px;display:none;color:#000}
+.cm.open{display:block}
+.cm div{padding:5px 28px;border:1px solid transparent;position:relative;white-space:nowrap;cursor:default}
+.cm div:hover{background:linear-gradient(#f8fbfe,#d6e8f9);border-color:#a8d2fd;border-radius:2px}
+.cm hr{border:0;border-top:1px solid #d6d6d6;margin:2px 0 2px 24px}
+.cm .sub{display:none;position:absolute;left:100%;top:-3px;background:#f2f2f2;border:1px solid #979797;box-shadow:2px 2px 6px rgba(0,0,0,.45);padding:2px}
+.cm div:hover>.sub,.cm .sub.show{display:block}
+
+.wp{flex:1;display:flex;flex-wrap:wrap;align-content:flex-start;gap:8px;padding:10px;background:#fff;overflow:auto}
+.wp i{width:92px;height:58px;border:2px solid #fff;outline:1px solid #888;cursor:pointer}
+.set{padding:14px;line-height:38px;background:#f0f0f0;height:100%;overflow:auto}
+.set select{font:12px "Segoe UI",sans-serif;padding:4px;width:54%;float:right}
+.set .ap{float:right;margin-top:10px}
+.fade{animation:fl .3s}@keyframes fl{50%{opacity:.15}}
+#boot{position:fixed;inset:0;z-index:99999;background:radial-gradient(circle at 50% 40%,#0e3766,#02070f 75%);color:#fff;display:grid;place-items:center;text-align:center;transition:opacity .35s}
+#boot.hidden{opacity:0;pointer-events:none}
+.boot-bar{width:220px;height:8px;border:1px solid rgba(255,255,255,.45);border-radius:4px;margin:14px auto 8px;overflow:hidden;background:rgba(0,0,0,.4)}
+.boot-bar i{display:block;width:45%;height:100%;background:linear-gradient(90deg,#59b8ff,#ffffff,#59b8ff);animation:slide 1.2s infinite ease-in-out}
+@keyframes slide{0%{transform:translateX(-110%)}100%{transform:translateX(240%)}}
+</style>
+</head>
+<body>
+<div id="desk">
+  <div id="icons"></div>
+  <div id="wins"></div>
+  <div id="start"></div>
+  <div class="cm" id="cm"></div>
+  <div id="tray">
+    <div id="orb" title="Start">❖</div>
+    <div id="tasks"></div>
+    <div id="status-pill">default_7lite</div>
+    <div id="clock"></div>
+  </div>
+</div>
+<div id="boot">
+  <div>
+    <div style="font-size:24px;letter-spacing:.5px">7lite <b>OS</b></div>
+    <div class="boot-bar"><i></i></div>
+    <div id="boot-msg">Starting default container (default_7lite)...</div>
+    <small id="boot-sub" style="opacity:.75;display:none;margin-top:8px">Tap anywhere to wake</small>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const STORE_KEY = "lite7_os_state_v1";
+const BRIDGE = window.Lite7Bridge || null;
+
+const SVG_ICONS = {
+  pc: `<svg viewBox="0 0 48 48"><rect x="6" y="7" width="36" height="24" rx="2" fill="#2c6fb8" stroke="#0d2b4d" stroke-width="2"/><rect x="9" y="10" width="30" height="18" fill="#8ad4ff"/><rect x="19" y="31" width="10" height="6" fill="#9fb5cc"/><rect x="13" y="37" width="22" height="4" rx="1" fill="#6f87a1"/></svg>`,
+  note: `<svg viewBox="0 0 48 48"><path d="M11 6h18l8 8v28H11z" fill="#fff" stroke="#365c85" stroke-width="2"/><path d="M29 6v8h8" fill="#c7def5" stroke="#365c85" stroke-width="2"/><path d="M16 21h16M16 27h16M16 33h11" stroke="#4a79ad" stroke-width="2.2"/></svg>`,
+  calc: `<svg viewBox="0 0 48 48"><rect x="10" y="5" width="28" height="38" rx="4" fill="#dfe8f2" stroke="#355273" stroke-width="2"/><rect x="14" y="9" width="20" height="8" rx="1" fill="#eef9ff" stroke="#6f8ba8"/><g fill="#3a6ea5"><rect x="14" y="21" width="5" height="5"/><rect x="21.5" y="21" width="5" height="5"/><rect x="29" y="21" width="5" height="5"/><rect x="14" y="28" width="5" height="5"/><rect x="21.5" y="28" width="5" height="5"/><rect x="29" y="28" width="5" height="5"/></svg>`,
+  paint: `<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="17" fill="#fff4d6" stroke="#6e4b25" stroke-width="2"/><circle cx="17" cy="18" r="3" fill="#e22"/><circle cx="27" cy="15" r="3" fill="#09f"/><circle cx="32" cy="24" r="3" fill="#2b3"/><circle cx="24" cy="33" r="3" fill="#fd0"/></svg>`,
+  gfx: `<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="10" fill="none" stroke="#3a6ea5" stroke-width="5"/><path d="M24 5v6M24 37v6M5 24h6M37 24h6M10.5 10.5l4.2 4.2M33.3 33.3l4.2 4.2M37.5 10.5l-4.2 4.2M14.7 33.3l-4.2 4.2" stroke="#3a6ea5" stroke-width="4" stroke-linecap="round"/></svg>`,
+  person: `<svg viewBox="0 0 48 48"><rect x="7" y="9" width="34" height="24" rx="2" fill="#2876c9" stroke="#133a63" stroke-width="2"/><circle cx="31" cy="18" r="5" fill="#fff099"/><path d="M7 30l11-8 9 6 7-5 7 7v3H7z" fill="#3da85b"/></svg>`,
+  about: `<svg viewBox="0 0 48 48"><path d="M24 5l15 6v12c0 10-6.5 16.5-15 20-8.5-3.5-15-10-15-20V11z" fill="#2a7fd8" stroke="#0d2f57" stroke-width="2"/><path d="M24 14v3M24 22v12" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/></svg>`
+};
+
+const WP = [
+  "radial-gradient(ellipse at 70% 28%,#86d5ff 0,#2a8fd8 30%,#0e4f9c 62%,#06224d 100%)",
+  "linear-gradient(135deg,#1d2b64,#f8cdda)",
+  "linear-gradient(160deg,#134e5e,#71b280)",
+  "linear-gradient(135deg,#09121e,#2b496b)",
+  "linear-gradient(135deg,#ff9a3c,#6a1b9a)",
+  "linear-gradient(135deg,#0f2027,#2c5364)"
+];
+
+const VFS = {
+  "C:": [
+    { name: "Program Files", type: "dir", path: "C:/Program Files" },
+    { name: "Users", type: "dir", path: "C:/Users" },
+    { name: "Windows", type: "dir", path: "C:/Windows" },
+    { name: "readme.txt", type: "file", path: "C:/readme.txt", content: "7lite OS default_7lite container ready.\n" }
+  ],
+  "D:": [
+    { name: "Setup.exe", type: "exe", path: "D:/Setup.exe" }
+  ],
+  "Desktop": [
+    { name: "Notes.txt", type: "file", path: "Desktop/Notes.txt", content: "Welcome to 7lite OS." }
+  ],
+  "Downloads": [],
+  "Documents": [],
+  "Pictures": []
+};
+
+const DEFAULT_STATE = {
+  containerId: "default_7lite",
+  wallpaper: WP[0],
+  resolution: "Fit screen",
+  box64Preset: "Intermediate",
+  driver: "Turnip + DXVK",
+  desktopIcons: [
+    { id: "pc", app: "pc", label: "Computer" },
+    { id: "note", app: "note", label: "Notepad" },
+    { id: "calc", app: "calc", label: "Calculator" },
+    { id: "paint", app: "paint", label: "Paint" },
+    { id: "gfx", app: "gfx", label: "Graphics" }
+  ]
+};
+
+function loadState() {
+  try {
+    const raw = BRIDGE?.loadConfig ? BRIDGE.loadConfig() : localStorage.getItem(STORE_KEY);
+    if (!raw) return structuredClone(DEFAULT_STATE);
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_STATE, ...parsed, desktopIcons: parsed.desktopIcons || DEFAULT_STATE.desktopIcons };
+  } catch {
+    return structuredClone(DEFAULT_STATE);
+  }
+}
+
+function saveState() {
+  const payload = JSON.stringify(STATE);
+  try { localStorage.setItem(STORE_KEY, payload); } catch {}
+  try { BRIDGE?.saveConfig?.(payload); } catch {}
+}
+
+let STATE = loadState();
+
+const APPS = {
+  pc: { t: "Computer", n: "Computer", w: 560, h: 360, f: exp, init: initExp },
+  note: { t: "Untitled - Notepad", n: "Notepad", w: 440, h: 320, f: noteUi, init: initNote },
+  calc: { t: "Calculator", n: "Calculator", w: 264, h: 350, f: calcUi, init: initCalc },
+  paint: { t: "untitled - Paint", n: "Paint", w: 500, h: 380, f: paintUi, init: initPaint },
+  gfx: { t: "Screen Resolution & Wine", n: "Graphics", w: 420, h: 300, f: gfxUi, init: initGfx },
+  person: { t: "Personalization", n: "Personalization", w: 440, h: 310, f: personUi, init: initPerson },
+  about: { t: "7lite OS — Windows 7 Edition", n: "About", w: 360, h: 225, f: aboutUi }
+};
+
+let z = 10, winSeq = 0;
+const wins = {};
+
+function setWp(v) {
+  STATE.wallpaper = v;
+  $("#desk").style.background = v;
+  saveState();
+}
+
+function applyDisplayConfig() {
+  const d = $("#desk");
+  const v = STATE.resolution;
+  d.style.maxWidth = d.style.maxHeight = "100%";
+  if (v === "Fit screen") {
+    d.style.width = d.style.height = "";
+  } else {
+    const [w, h] = v.split("x");
+    d.style.width = w + "px";
+    d.style.height = h + "px";
+  }
+  $("#status-pill").textContent = `${STATE.containerId} • ${STATE.driver}`;
+  try {
+    BRIDGE?.applyDisplayConfig?.(JSON.stringify({
+      resolution: STATE.resolution,
+      box64Preset: STATE.box64Preset,
+      driver: STATE.driver
+    }));
+  } catch {}
+}
+
+function bindOpenGesture(el, onOpen, onSelect) {
+  let lastTap = 0;
+  el.addEventListener("click", e => {
+    e.stopPropagation();
+    onSelect?.();
+  });
+  el.addEventListener("dblclick", e => {
+    e.stopPropagation();
+    onOpen();
+  });
+  el.addEventListener("pointerup", e => {
+    if (e.pointerType !== "touch") return;
+    if (e.target.closest("[contenteditable=true]")) return;
+    const now = Date.now();
+    if (now - lastTap < 340) {
+      lastTap = 0;
+      onOpen();
+    } else {
+      lastTap = now;
+      onSelect?.();
+    }
+  });
+}
+
+function mkIcons() {
+  const box = $("#icons");
+  box.innerHTML = "";
+  STATE.desktopIcons.forEach((item, idx) => {
+    const d = document.createElement("div");
+    d.className = "ic";
+    const svg = SVG_ICONS[item.app] || SVG_ICONS.note;
+    d.innerHTML = `${svg}<span>${esc(item.label)}</span>`;
+    bindOpenGesture(
+      d,
+      () => openApp(item.app, item.payload),
+      () => {
+        document.querySelectorAll(".ic").forEach(e => e.classList.remove("sel"));
+        d.classList.add("sel");
+      }
+    );
+    d.dataset.idx = idx;
+    box.append(d);
+  });
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function openApp(k, payload = null) {
+  const a = APPS[k] || APPS.about;
+  const id = "w" + (++winSeq);
+  const w = document.createElement("div");
+  const small = innerWidth < 700;
+  w.className = "win" + (small ? " max" : "");
+  w.id = id;
+  const W = Math.min(a.w, innerWidth - 12);
+  const H = Math.min(a.h, innerHeight - 64);
+  w.style.cssText = `left:${54 + (winSeq % 6) * 26}px;top:${26 + (winSeq % 6) * 26}px;width:${W}px;height:${H}px`;
+  w.innerHTML = `
+    <div class="tb">
+      <span>${a.n || a.t}</span>
+      <div class="wb"><i>&#8211;</i><i class="m">&#9633;</i><i class="x">&#10005;</i></div>
+    </div>
+    <div class="body">${a.f(payload)}</div>
+    <div class="rsz"></div>
+  `;
+  $("#wins").append(w);
+
+  const t = document.createElement("div");
+  t.className = "tk";
+  t.textContent = a.n || a.t;
+  $("#tasks").append(t);
+  wins[id] = { w, t };
+
+  const focus = () => {
+    w.style.zIndex = ++z;
+    Object.values(wins).forEach(o => {
+      o.w.classList.add("off");
+      o.t.classList.remove("on");
+    });
+    w.classList.remove("off", "min");
+    t.classList.remove("min");
+    t.classList.add("on");
+  };
+
+  w.addEventListener("pointerdown", focus);
+  focus();
+
+  t.onclick = () => {
+    if (w.classList.contains("min") || w.classList.contains("off")) focus();
+    else {
+      w.classList.add("min");
+      t.classList.add("min");
+      t.classList.remove("on");
+    }
+  };
+  w.querySelector(".x").onclick = () => { w.remove(); t.remove(); delete wins[id]; };
+  w.querySelector("i").onclick = e => { e.stopPropagation(); w.classList.add("min"); t.classList.add("min"); t.classList.remove("on"); };
+  const mx = () => w.classList.toggle("max");
+  w.querySelector(".m").onclick = mx;
+
+  const tb = w.querySelector(".tb");
+  tb.ondblclick = mx;
+  tb.onpointerdown = e => {
+    if (e.target.closest(".wb") || w.classList.contains("max")) return;
+    tb.setPointerCapture(e.pointerId);
+    const dx = e.clientX - w.offsetLeft, dy = e.clientY - w.offsetTop;
+    tb.onpointermove = m => {
+      w.style.left = Math.max(-W + 70, Math.min(innerWidth - 70, m.clientX - dx)) + "px";
+      w.style.top = Math.max(0, Math.min(innerHeight - 84, m.clientY - dy)) + "px";
+    };
+    tb.onpointerup = () => { tb.onpointermove = null; };
+  };
+
+  const rsz = w.querySelector(".rsz");
+  rsz.onpointerdown = e => {
+    e.stopPropagation();
+    if (w.classList.contains("max")) return;
+    rsz.setPointerCapture(e.pointerId);
+    const sw = w.offsetWidth, sh = w.offsetHeight, sx = e.clientX, sy = e.clientY;
+    rsz.onpointermove = m => {
+      w.style.width = Math.max(260, sw + (m.clientX - sx)) + "px";
+      w.style.height = Math.max(160, sh + (m.clientY - sy)) + "px";
+    };
+    rsz.onpointerup = () => { rsz.onpointermove = null; };
+  };
+
+  a.init?.(w, payload);
+  $("#start").classList.remove("open");
+}
+
+function exp() {
+  return `
+    <div class="menu">
+      <button class="back">◀</button>
+      <button class="fwd">▶</button>
+      <button class="up">▲</button>
+      <input class="addr" value="C:" readonly>
+      <button class="shortcut-btn">Pin to Desktop</button>
+    </div>
+    <div class="exp">
+      <div class="nav">
+        <b>Favorites</b>
+        <u data-p="Desktop">Desktop</u>
+        <u data-p="Downloads">Downloads</u>
+        <b>Libraries</b>
+        <u data-p="Documents">Documents</u>
+        <u data-p="Pictures">Pictures</u>
+        <b>Computer</b>
+        <u data-p="C:">Local Disk (C:)</u>
+        <u data-p="D:">DVD / Wine Drive (D:)</u>
+      </div>
+      <div class="files"></div>
+    </div>`;
+}
+
+function listEntries(path) {
+  if (BRIDGE?.listDir) {
+    try { return JSON.parse(BRIDGE.listDir(path) || "[]"); } catch {}
+  }
+  return VFS[path] || [];
+}
+
+function initExp(w, startPath) {
+  let hist = [startPath || "C:"], idx = 0, selected = null;
+  const addr = w.querySelector(".addr");
+  const files = w.querySelector(".files");
+  const navItems = [...w.querySelectorAll(".nav u")];
+
+  const render = () => {
+    const cur = hist[idx];
+    addr.value = cur;
+    selected = null;
+    navItems.forEach(u => u.classList.toggle("active", u.dataset.p === cur));
+    const entries = listEntries(cur);
+    files.innerHTML = "";
+    if (!entries.length) {
+      files.innerHTML = `<div style="color:#666;padding:8px">This folder is empty.</div>`;
+      return;
+    }
+    entries.forEach(ent => {
+      const el = document.createElement("div");
+      el.className = "file-item";
+      const glyph = ent.type === "dir" ? "📁" : ent.type === "exe" ? "⚙️" : "📄";
+      el.innerHTML = `<b>${glyph}</b><small>${esc(ent.name)}</small>`;
+      const openEnt = () => {
+        if (ent.type === "dir") {
+          const target = ent.path || `${cur}/${ent.name}`;
+          hist = hist.slice(0, idx + 1);
+          hist.push(target);
+          idx = hist.length - 1;
+          render();
+        } else if (ent.type === "exe") {
+          if (BRIDGE?.launchExe) BRIDGE.launchExe(ent.path || `${cur}/${ent.name}`);
+          else openApp("about", `Requested Wine launch: ${ent.name}`);
+        } else {
+          openApp("note", { name: ent.name, content: ent.content || "" });
+        }
+      };
+      bindOpenGesture(el, openEnt, () => {
+        files.querySelectorAll(".file-item").forEach(x => x.classList.remove("sel"));
+        el.classList.add("sel");
+        selected = { ...ent, path: ent.path || `${cur}/${ent.name}` };
+      });
+      files.append(el);
+    });
+  };
+
+  w.querySelector(".back").onclick = () => { if (idx > 0) { idx--; render(); } };
+  w.querySelector(".fwd").onclick = () => { if (idx < hist.length - 1) { idx++; render(); } };
+  w.querySelector(".up").onclick = () => {
+    const cur = hist[idx];
+    if (cur.includes("/")) {
+      const parent = cur.slice(0, cur.lastIndexOf("/")) || "C:";
+      hist = hist.slice(0, idx + 1); hist.push(parent); idx++; render();
+    }
+  };
+  w.querySelector(".shortcut-btn").onclick = () => {
+    if (!selected) return;
+    STATE.desktopIcons.push({
+      id: "sc_" + Date.now(),
+      app: selected.type === "exe" ? "about" : "note",
+      label: selected.name,
+      payload: selected
+    });
+    saveState();
+    mkIcons();
+  };
+  navItems.forEach(u => u.onclick = () => {
+    hist = hist.slice(0, idx + 1); hist.push(u.dataset.p); idx++; render();
+  });
+  render();
+}
+
+function noteUi(payload) {
+  const txt = typeof payload === "object" && payload?.content ? payload.content : "";
+  return `<div class="menu"><button>File</button><button>Edit</button><button>Format</button><button>View</button></div><textarea spellcheck="false">${esc(txt)}</textarea>`;
+}
+function initNote() {}
+
+function calcUi() {
+  const k = "C ← ÷ × 7 8 9 − 4 5 6 + 1 2 3 = 0 . ( )".split(" ");
+  return `<div class="calc"><output>0</output><div class="grid">${k.map(x => `<button>${x}</button>`).join("")}</div></div>`;
+}
+function initCalc(w) {
+  const o = w.querySelector("output"); let s = "";
+  w.querySelectorAll(".grid button").forEach(b => b.onclick = () => {
+    const v = b.textContent;
+    if (v === "C") s = "";
+    else if (v === "←") s = s.slice(0, -1);
+    else if (v === "=") {
+      try { if (/^[\d+\-*/.() ]+$/.test(s)) s = String(+(Function('"use strict";return (' + s + ')')()).toFixed(10)); }
+      catch { s = "Error"; }
+    } else s += ({ "÷": "/", "×": "*", "−": "-" })[v] || v;
+    o.textContent = s || "0";
+  });
+}
+
+function paintUi() {
+  const c = ["#000", "#fff", "#e22", "#f80", "#fd0", "#2b3", "#09f", "#32c", "#c3a", "#850"];
+  return `<div class="pal">${c.map(x => `<i style="background:${x}" data-c="${x}"></i>`).join("")}<span style="margin-left:8px">Size</span><input type="range" min="1" max="30" value="4"></div><canvas></canvas>`;
+}
+function initPaint(w) {
+  const cv = w.querySelector("canvas"), x = cv.getContext("2d"); let col = "#000", d = false;
+  const fit = () => { cv.width = cv.clientWidth || 300; cv.height = cv.clientHeight || 200; x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height); };
+  setTimeout(fit, 0);
+  w.querySelectorAll("i[data-c]").forEach(i => i.onclick = () => col = i.dataset.c);
+  const sz = w.querySelector("input");
+  const p = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.onpointerdown = e => { d = true; cv.setPointerCapture(e.pointerId); x.beginPath(); x.moveTo(...p(e)); };
+  cv.onpointermove = e => { if (!d) return; x.lineWidth = sz.value; x.lineCap = "round"; x.strokeStyle = col; x.lineTo(...p(e)); x.stroke(); };
+  cv.onpointerup = () => d = false;
+}
+
+function gfxUi() {
+  const opts = (arr, cur) => arr.map(v => `<option ${v === cur ? "selected" : ""}>${v}</option>`).join("");
+  return `
+    <div class="set">
+      Resolution <select class="res">${opts(["Fit screen", "1920x1080", "1280x720", "1024x768", "800x600"], STATE.resolution)}</select><br>
+      Box64 preset <select class="b64">${opts(["Performance", "Intermediate", "Stable"], STATE.box64Preset)}</select><br>
+      Graphics driver <select class="drv">${opts(["Turnip + DXVK", "VirGL", "Zink"], STATE.driver)}</select><br>
+      <button class="ap">Apply</button>
+    </div>`;
+}
+function initGfx(w) {
+  w.querySelector(".ap").onclick = () => {
+    STATE.resolution = w.querySelector(".res").value;
+    STATE.box64Preset = w.querySelector(".b64").value;
+    STATE.driver = w.querySelector(".drv").value;
+    saveState();
+    applyDisplayConfig();
+  };
+}
+
+function personUi() {
+  return `<div class="wp"></div><div style="padding:6px 10px;background:#f0f0f0"><button class="br" style="padding:4px 12px">Browse...</button><input type="file" accept="image/*" hidden></div>`;
+}
+function initPerson(w) {
+  const g = w.querySelector(".wp");
+  WP.forEach(v => { const i = document.createElement("i"); i.style.background = v; i.onclick = () => setWp(v); g.append(i); });
+  const f = w.querySelector("input");
+  w.querySelector(".br").onclick = () => f.click();
+  f.onchange = () => {
+    const r = new FileReader();
+    r.onload = () => setWp(`url(${r.result}) center/cover`);
+    if (f.files[0]) r.readAsDataURL(f.files[0]);
+  };
+}
+
+function aboutUi(payload) {
+  const msg = typeof payload === "string" ? payload : `Container: <b>${esc(STATE.containerId)}</b><br>Driver: ${esc(STATE.driver)} • Box64: ${esc(STATE.box64Preset)}`;
+  return `<div class="dlg"><h3 style="margin:4px 0">7lite OS</h3>Windows 7–inspired desktop shell<br><br>${msg}<br><br><button onclick="this.closest('.win').querySelector('.x').click()" style="width:84px">OK</button></div>`;
+}
+
+function renderStart(filter = "") {
+  const q = filter.trim().toLowerCase();
+  const entries = [
+    ["pc", "Computer"], ["note", "Notepad"], ["calc", "Calculator"],
+    ["paint", "Paint"], ["gfx", "Graphics & Wine"], ["person", "Personalization"], ["about", "About 7lite OS"]
+  ].filter(([, label]) => !q || label.toLowerCase().includes(q));
+
+  $("#start").innerHTML = `
+    <div class="search-wrap"><input id="sm-q" placeholder="Search programs and files" value="${esc(filter)}"></div>
+    <div class="sm">
+      <div class="sl">${entries.map(([k, label]) => `<div data-k="${k}">${label}</div>`).join("")}</div>
+      <div class="sr">
+        <div data-p="Documents">Documents</div>
+        <div data-p="Pictures">Pictures</div>
+        <div data-p="Downloads">Downloads</div>
+        <div data-p="C:">Computer</div>
+      </div>
+    </div>
+    <div class="sd"><div id="off">Shut down ▸</div></div>`;
+
+  const inp = $("#sm-q");
+  inp.oninput = () => {
+    const pos = inp.selectionStart;
+    renderStart(inp.value);
+    const next = $("#sm-q");
+    next.focus();
+    next.setSelectionRange(pos, pos);
+  };
+  $("#start").querySelectorAll(".sl [data-k]").forEach(d => d.onclick = () => openApp(d.dataset.k));
+  $("#start").querySelectorAll(".sr [data-p]").forEach(d => d.onclick = () => openApp("pc", d.dataset.p));
+  $("#off").onclick = () => {
+    $("#start").classList.remove("open");
+    $("#boot-msg").textContent = "Shutting down 7lite OS...";
+    $("#boot-sub").style.display = "block";
+    $("#boot").classList.remove("hidden");
+  };
+}
+
+function newF(kind) {
+  const isTxt = kind === "txt";
+  const label = isTxt ? "New Text Document.txt" : "New folder";
+  const item = { id: "u_" + Date.now(), app: isTxt ? "note" : "pc", label };
+  STATE.desktopIcons.push(item);
+  saveState();
+  mkIcons();
+  const last = $("#icons .ic:last-child span");
+  if (!last) return;
+  last.contentEditable = "true";
+  const done = () => {
+    last.contentEditable = "false";
+    item.label = (last.textContent || label).trim() || label;
+    saveState();
+    mkIcons();
+  };
+  last.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); done(); } };
+  last.onblur = done;
+  last.focus();
+  getSelection().selectAllChildren(last);
+}
+
+const cm = $("#cm"), hideCm = () => cm.classList.remove("open");
+const CM = [
+  ["Refresh", () => { const e = $("#icons"); e.classList.add("fade"); setTimeout(() => e.classList.remove("fade"), 320); }],
+  "-",
+  ["New ▸", null, [["📁 Folder", () => newF()], ["📄 Text Document", () => newF("txt")]]],
+  "-",
+  ["Screen resolution", () => openApp("gfx")],
+  ["Graphics properties", () => openApp("gfx")],
+  ["Personalize", () => openApp("person")]
+];
+CM.forEach(m => {
+  if (m === "-") { cm.append(document.createElement("hr")); return; }
+  const d = document.createElement("div"); d.append(m[0]);
+  if (m[2]) {
+    const s = document.createElement("div"); s.className = "sub";
+    m[2].forEach(x => { const e = document.createElement("div"); e.textContent = x[0]; e.onclick = ev => { ev.stopPropagation(); hideCm(); x[1](); }; s.append(e); });
+    d.append(s); d.onclick = () => s.classList.toggle("show");
+  } else d.onclick = () => { hideCm(); m[1](); };
+  cm.append(d);
+});
+function showCm(x, y) {
+  const r = $("#desk").getBoundingClientRect();
+  cm.classList.add("open");
+  cm.style.left = Math.max(0, Math.min(x - r.left, r.width - cm.offsetWidth - 4)) + "px";
+  cm.style.top = Math.max(0, Math.min(y - r.top, r.height - cm.offsetHeight - 44)) + "px";
+}
+const blank = e => !e.target.closest(".win,#tray,#start,.cm,.ic");
+$("#desk").addEventListener("contextmenu", e => { if (!blank(e)) return; e.preventDefault(); showCm(e.clientX, e.clientY); });
+let lp;
+$("#desk").addEventListener("pointerdown", e => {
+  if (e.pointerType === "touch" && blank(e)) { const x = e.clientX, y = e.clientY; lp = setTimeout(() => showCm(x, y), 500); }
+});
+["pointerup", "pointermove", "pointercancel"].forEach(t => $("#desk").addEventListener(t, () => clearTimeout(lp)));
+document.addEventListener("pointerdown", e => { if (!e.target.closest(".cm")) hideCm(); }, true);
+
+$("#orb").onclick = e => { e.stopPropagation(); renderStart(""); $("#start").classList.toggle("open"); };
+$("#desk").addEventListener("pointerdown", e => { if (!e.target.closest("#start,#orb")) $("#start").classList.remove("open"); });
+$("#boot").onclick = () => { $("#boot-sub").style.display = "none"; $("#boot").classList.add("hidden"); };
+
+function tick() {
+  const d = new Date();
+  $("#clock").innerHTML = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + "<br>" + d.toLocaleDateString([], { month: "numeric", day: "numeric", year: "numeric" });
+}
+
+// Called by Android once default_7lite is provisioned/ready
+window.onContainerReady = info => {
+  try {
+    const parsed = typeof info === "string" ? JSON.parse(info) : info;
+    if (parsed?.containerId) STATE.containerId = parsed.containerId;
+    if (parsed?.driver) STATE.driver = parsed.driver;
+  } catch {}
+  applyDisplayConfig();
+  $("#boot").classList.add("hidden");
+};
+
+setWp(STATE.wallpaper);
+applyDisplayConfig();
+mkIcons();
+renderStart("");
+tick();
+setInterval(tick, 1000);
+
+// Standalone browser fallback: hide boot overlay quickly if no native bridge is attached
+if (!BRIDGE) setTimeout(() => $("#boot").classList.add("hidden"), 650);
+</script>
+</body>
+</html>
