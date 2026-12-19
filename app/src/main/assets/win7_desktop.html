@@ -36,7 +36,7 @@ body.shell-locked #desk,body.shell-locked #tray{pointer-events:none;filter:blur(
 .calc div{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 .calc button,.dlg button{font:13px "Segoe UI",sans-serif;padding:9px 0;border:1px solid #707070;border-radius:3px;background:linear-gradient(#f6f6f6 45%,#dcdcdc 50%,#c9c9c9);cursor:default}
 .calc button:active,.dlg button:active{background:linear-gradient(#c4dff7,#92bfe6)}
-.exp{display:flex;flex:1;min-height:0}
+.exp{display:flex;flex-1;min-height:0}
 .nav{width:34%;max-width:170px;background:#eef3fa;border-right:1px solid #ccd;padding:6px;line-height:22px;overflow:auto}
 .nav u{display:block;text-decoration:none;padding:0 4px;border-radius:2px;cursor:default}
 .nav u:hover,.nav u.act{background:#dbeafc;font-weight:600}
@@ -222,7 +222,7 @@ setInterval(()=>{
  }
 },1000);
 
-setTimeout(()=>{if(!shellReady&&!shutdownMode)$("#bootContinue").style.display="inline-block"},4000);
+setTimeout(()=>{if(!shellReady&&!shutdownMode)$("#bootContinue").style.display="inline-block"},6000);
 
 function mkIcons(){["pc","note","calc","paint"].forEach(k=>{const a=APPS[k],d=document.createElement("div");d.className="ic";d.innerHTML=`<b>${a.i}</b>${a.n||a.t}`;d.onclick=()=>{document.querySelectorAll(".ic").forEach(e=>e.classList.remove("sel"));d.classList.add("sel")};d.ondblclick=()=>open(k);d.addEventListener("pointerup",e=>{if(e.pointerType==="touch")open(k)});$("#icons").append(d)})}
 function open(k,startPath){
@@ -330,7 +330,7 @@ $("#desk").addEventListener("pointerdown",e=>{if(!e.target.closest("#start,#orb"
 function tick(){const d=new Date();$("#clock").innerHTML=d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+"<br>"+d.toLocaleDateString([],{month:"numeric",day:"numeric",year:"numeric"})}
 const WP=["radial-gradient(ellipse at 70% 30%,#7fd0ff,#2a8fd8 28%,#0e4f9c 60%,#06224d)","linear-gradient(135deg,#1d2b64,#f8cdda)","linear-gradient(160deg,#134e5e,#71b280)","linear-gradient(135deg,#000,#434343)","linear-gradient(135deg,#ff9a3c,#6a1b9a)","linear-gradient(135deg,#0f2027,#2c5364)"];
 const setWp=v=>{$("#desk").style.background=v};
-APPS.person={t:"Personalization",n:"Personalization",i:"🖼️",w:420,h:300,f:()=>'<div class="wp"></div><div style="padding:6px 10px;background:#f0f0f0"><button class="br" style="padding:4px 12px">Browse...</button><input type="file" accept="image/*" hidden></div>',init:w=>{const g=w.querySelector(".wp");WP.forEach(v=>{const i=document.createElement("i");i.style.background=v;i.onclick=()=>setWp(v);g.append(i)});const f=w.querySelector("input");w.querySelector(".br").onclick=()=>f.click();f.onchange=()=>{const r=new FileReader();r.onload=()=>setWp(`url(${r.result}) center/cover`);if(f.files[0])r.readAsDataURL(f.files[0])}}};
+APPS.person={t:"Personalization",n:"Personalization",i:"🖼️",w:420,h:300,f:()=>'<div class="wp"></div><div style="padding:6px 10px;background:#f0f0f0"><button class="br" style="padding:4px 12px">Browse...</button><input type="file" accept="image/*" hidden></div>',init:w=>{const g=w.querySelector(".wp");WP.forEach(v=>{const i=document.createElement("i");i.style.background=v;i.onclick=()=>setWp(v);g.append(i)});const f=w.querySelector("input");w.querySelector(".br").onclick=()=>f.click();f.onchange=()=>{const r=new FileReader();r.onload=()=>setWp(`url(${r.result}) center/cover`);if(f.files[0])r.readAsDataURL(f.files[0])}}}};
 APPS.gfx={t:"Screen Resolution",n:"Graphics",i:"⚙️",w:400,h:270,f:()=>'<div class="set">Resolution<select>'+["Fit screen","1920x1080","1280x720","1024x768","800x600"].map(x=>`<option>${x}</option>`).join("")+'</select><br>Box64 preset<select><option>Performance</option><option>Intermediate</option><option>Stable</option></select><br>Graphics driver<select><option>Turnip + DXVK</option><option>VirGL</option><option>Zink</option></select><br><button class="ap">Apply</button></div>',init:w=>{const sels=w.querySelectorAll("select");const resSel=sels[0],drvSel=sels[2];w.querySelector(".ap").onclick=()=>{const d=$("#desk"),v=resSel.value;d.style.maxWidth=d.style.maxHeight="100%";if(v==="Fit screen")d.style.width=d.style.height="";else{const[a,b]=v.split("x");d.style.width=a+"px";d.style.height=b+"px"}if(BRIDGE&&typeof BRIDGE.applyDisplayConfig==="function"){try{BRIDGE.applyDisplayConfig(JSON.stringify({resolution:v,driver:drvSel.value}))}catch{}}}}};
 function newF(kind){const t=kind==="txt",d=document.createElement("div");d.className="ic";d.innerHTML=`<b>${t?"📄":"📁"}</b><span contenteditable="true" spellcheck="false">${t?"New Text Document.txt":"New folder"}</span>`;$("#icons").append(d);const s=d.querySelector("span");
  const done=()=>{s.contentEditable="false"};s.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();done();s.blur()}};s.onblur=done;
