@@ -6,6 +6,11 @@ on:
         description: "Release tag for APK and split assets (default: build-<run_number>)"
         required: false
         default: ""
+      update_latest_release:
+        description: "Also publish/update the floating 'latest' release for first-run downloads"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -31,6 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist_assets app/src/main/assets
+          test -f app/src/main/assets/win7_desktop.html
           # Move every file over 5 MB out of the APK, at any depth, any extension.
           # The app downloads these on first run (see manifest.json).
           find app/src/main/assets -type f -size +5M -print0 \
@@ -91,7 +97,7 @@ jobs:
           set -euo pipefail
           TAG_NAME="${INPUT_TAG:-build-${RUN_NUMBER}}"
           echo "TAG_NAME=$TAG_NAME" >> "$GITHUB_ENV"
-          export TAG_NAME   # GITHUB_ENV only applies to later steps; Python needs it now
+          export TAG_NAME
 
           APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
           test -n "$APK_SRC"
@@ -144,6 +150,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          UPDATE_LATEST: ${{ inputs.update_latest_release }}
         run: |
           set -euo pipefail
           FILES=(7lite-os.apk manifest.json)
@@ -161,4 +168,35 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "7lite OS ${TAG_NAME}" \
               --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
+          fi
+
+          if [ "$UPDATE_LATEST" = "true" ]; then
+            LATEST_TAG="latest"
+            MANIFEST_FOR_LATEST="manifest.json"
+            python3 - <<'PY'
+            import json, pathlib
+            data = json.loads(pathlib.Path("manifest.json").read_text())
+            repo = __import__("os").environ["REPO"]
+            for a in data.get("assets", []):
+                name = a.get("fileName", "")
+                if name:
+                    a["downloadUrl"] = f"https://github.com/{repo}/releases/download/latest/{name}"
+            data["version"] = "latest"
+            pathlib.Path("manifest.latest.json").write_text(json.dumps(data, indent=2) + "\n")
+            PY
+            cp manifest.latest.json manifest.json
+            FILES=(7lite-os.apk manifest.json)
+            for f in dist_assets/* *.sha256; do
+              FILES+=("$f")
+            done
+            if gh release view "$LATEST_TAG" --repo "$REPO" >/dev/null 2>&1; then
+              gh release upload "$LATEST_TAG" "${FILES[@]}" --repo "$REPO" --clobber
+            else
+              gh release create "$LATEST_TAG" "${FILES[@]}" \
+                --repo "$REPO" \
+                --target "$GITHUB_SHA" \
+                --latest \
+                --title "7lite OS Latest" \
+                --notes "Floating latest release matching MainActivity and FirstRunDownloader manifest URL."
+            fi
           fi
