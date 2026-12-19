@@ -75,7 +75,9 @@ jobs:
           SIZE_MB=$(( $(stat -c%s "$APK_SRC") / 1024 / 1024 ))
           echo "APK size: ${SIZE_MB} MB"
           echo "Largest files inside the APK:"
-          unzip -lv "$APK_SRC" | sort -k1 -nr | head -15
+          # Write to a file first: piping into `head` under pipefail kills sort with SIGPIPE
+          unzip -lv "$APK_SRC" | sort -k1 -nr > /tmp/apk_files.txt || true
+          head -15 /tmp/apk_files.txt
           if [ "$SIZE_MB" -gt 120 ]; then
             echo "APK is still too large (${SIZE_MB} MB > 120 MB)" >&2
             exit 1
