@@ -688,6 +688,18 @@ setInterval(tick, 1000);
 
 // Standalone browser fallback: hide boot overlay quickly if no native bridge is attached
 if (!BRIDGE) setTimeout(() => $("#boot").classList.add("hidden"), 650);
+window.onAssetDownloadProgress = (pct, label) => {
+  const boot = $("#boot");
+  const bar = $(".boot-bar i");
+  const msg = $("#boot-msg");
+  if (boot) boot.classList.remove("hidden");
+  if (bar && pct >= 0) {
+    bar.style.animation = "none";
+    bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
+  }
+  if (msg && label) msg.textContent = label;
+};
+
 </script>
 </body>
 </html>
