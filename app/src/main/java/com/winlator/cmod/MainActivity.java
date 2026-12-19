@@ -166,13 +166,22 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             if (!waitingForPerms) {
                 ImageFsInstaller.installIfNeeded(this, () ->
         checkForAndInstallAssetContents(() -> {
-            if (!containerManager.getContainers().isEmpty()) {
-    Intent go = new Intent(MainActivity.this, XServerDisplayActivity.class);
-    go.setAction(Intent.ACTION_VIEW);
-    go.putExtra("container_id", containerManager.getContainers().get(0).id);
-    startActivity(go);
+            if (containerManager.getContainers().isEmpty()) {
+    try {
+        org.json.JSONObject d = new org.json.JSONObject();
+        d.put("name", "7lite OS");
+        d.put("wineVersion", com.winlator.cmod.core.WineInfo.MAIN_WINE_VERSION.identifier());
+        containerManager.createContainerAsync(d, new ContentsManager(MainActivity.this), c -> {
+            if (c != null) launchFirstContainer();
+        });
+    } catch (org.json.JSONException e) {
+        e.printStackTrace();
+    }
     return;
-            }
+}
+launchFirstContainer();
+return;
+            
                             if (!allAccessFilesDialogDismissed
                                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                                     && !Environment.isExternalStorageManager()) {
