@@ -35,7 +35,7 @@ jobs:
             -print0 | xargs -0 -r mv -t dist_assets/
           ls -lh dist_assets || true
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
@@ -108,7 +108,18 @@ EOF
           python3 make_manifest.py
           ls -lh manifest.json
 
-      - name: Create release and upload artifacts
+      - name: Upload build artifacts (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: 7lite-os-${{ env.TAG_NAME }}
+          path: |
+            7lite-os.apk
+            manifest.json
+            dist_assets/*.sha256
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Create or update release and upload artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -118,7 +129,15 @@ EOF
           for f in dist_assets/* *.sha256; do
             FILES+=("$f")
           done
-          gh release create "$TAG_NAME" "${FILES[@]}" \
-            --repo "${{ github.repository }}" \
-            --title "7lite OS ${TAG_NAME}" \
-            --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
+
+          if gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists — uploading assets with --clobber"
+            gh release upload "$TAG_NAME" "${FILES[@]}" \
+              --repo "${{ github.repository }}" \
+              --clobber
+          else
+            gh release create "$TAG_NAME" "${FILES[@]}" \
+              --repo "${{ github.repository }}" \
+              --title "7lite OS ${TAG_NAME}" \
+              --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
+          fi
