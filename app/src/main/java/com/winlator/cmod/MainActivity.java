@@ -180,7 +180,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     return;
 }
 launchFirstContainer();
-return;
             
                             if (!allAccessFilesDialogDismissed
                                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
