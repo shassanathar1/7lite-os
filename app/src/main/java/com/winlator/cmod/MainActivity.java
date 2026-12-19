@@ -165,7 +165,14 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             boolean waitingForPerms = requestAppPermissions();
             if (!waitingForPerms) {
                 ImageFsInstaller.installIfNeeded(this, () ->
-                        checkForAndInstallAssetContents(() -> {
+        checkForAndInstallAssetContents(() -> {
+            if (!containerManager.getContainers().isEmpty()) {
+    Intent go = new Intent(MainActivity.this, XServerDisplayActivity.class);
+    go.setAction(Intent.ACTION_VIEW);
+    go.putExtra("container_id", containerManager.getContainers().get(0).id);
+    startActivity(go);
+    return;
+            }
                             if (!allAccessFilesDialogDismissed
                                     && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                                     && !Environment.isExternalStorageManager()) {
