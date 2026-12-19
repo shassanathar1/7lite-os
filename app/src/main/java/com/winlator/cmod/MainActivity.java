@@ -165,6 +165,73 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             startDefaultContainerFlow();
         }
     }
+private void ensureReleaseAssetsThenBootstrap(
+        String assetUrl,
+        String fileName,
+        String expectedSha256,
+        Runnable afterReady
+) {
+    File cacheDir = new File(getCacheDir(), "release_assets");
+    File localAsset = new File(cacheDir, fileName);
+
+    if (localAsset.exists() && localAsset.length() > 0) {
+        afterReady.run();
+        return;
+    }
+
+    android.app.ProgressDialog progressDialog = new android.app.ProgressDialog(this);
+    progressDialog.setTitle("7lite OS");
+    progressDialog.setMessage("Downloading " + fileName + "...");
+    progressDialog.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+    progressDialog.setMax(100);
+    progressDialog.setCancelable(false);
+    progressDialog.show();
+
+    ReleaseAssetDownloader.downloadAndVerify(
+            assetUrl,
+            localAsset,
+            expectedSha256,
+            new ReleaseAssetDownloader.Listener() {
+                @Override
+                public void onProgress(int percent, long downloadedBytes, long totalBytes) {
+                    if (percent >= 0) {
+                        progressDialog.setIndeterminate(false);
+                        progressDialog.setProgress(percent);
+                    } else {
+                        progressDialog.setIndeterminate(true);
+                    }
+                    double dlMb = downloadedBytes / (1024.0 * 1024.0);
+                    if (totalBytes > 0) {
+                        double totMb = totalBytes / (1024.0 * 1024.0);
+                        progressDialog.setMessage(String.format(
+                                Locale.US, "Downloading %s (%.1f / %.1f MB)", fileName, dlMb, totMb));
+                    } else {
+                        progressDialog.setMessage(String.format(
+                                Locale.US, "Downloading %s (%.1f MB)", fileName, dlMb));
+                    }
+                }
+
+                @Override
+                public void onCompleted(File verifiedFile) {
+                    if (progressDialog.isShowing()) progressDialog.dismiss();
+                    afterReady.run();
+                }
+
+                @Override
+                public void onError(String reason) {
+                    if (progressDialog.isShowing()) progressDialog.dismiss();
+                    isBootstrappingContainer = false;
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Download Failed")
+                            .setMessage(reason)
+                            .setPositiveButton("Retry", (d, w) ->
+                                    ensureReleaseAssetsThenBootstrap(assetUrl, fileName, expectedSha256, afterReady))
+                            .setNegativeButton("Close", (d, w) -> finish())
+                            .show();
+                }
+            }
+    );
+}
 
     private void startDefaultContainerFlow() {
         if (isBootstrappingContainer) return;
