@@ -21,9 +21,12 @@ import android.util.Log;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.IntRange;
@@ -56,24 +59,29 @@ import com.winlator.cmod.saves.Save;
 import com.winlator.cmod.saves.SaveManager;
 import com.winlator.cmod.xenvironment.ImageFsInstaller;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
     public static final @IntRange(from = 1, to = 19) byte CONTAINER_PATTERN_COMPRESSION_LEVEL = 9;
@@ -85,6 +93,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private static final String TAG = "MainActivity";
     private static final String DEFAULT_CONTAINER_NAME = "7lite OS";
     private static final String SHELL_ASSET_URL = "file:///android_asset/win7_desktop.html";
+    private static final String REPO_SLUG = "shassanathar1/7lite-os";
+    private static final String RELEASE_TAG = "latest";
+    private static final String MANIFEST_URL =
+            "https://github.com/" + REPO_SLUG + "/releases/download/" + RELEASE_TAG + "/manifest.json";
 
     private DrawerLayout drawerLayout;
     public final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
@@ -98,12 +110,29 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private ContainerManager containerManager;
     private ContentsManager contentsManager;
 
+    private FrameLayout shellHost;
     private WebView win7WebView;
+    private final AtomicBoolean shellLoaded = new AtomicBoolean(false);
+    private final AtomicBoolean bootstrapStarted = new AtomicBoolean(false);
+    private volatile boolean isBootstrappingContainer = false;
     private boolean shellShown = false;
+
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
 
     private boolean isDarkMode;
     private boolean allAccessFilesDialogDismissed = false;
-    private volatile boolean isBootstrappingContainer = false;
+
+    private static final class AssetEntry {
+        final String fileName;
+        final String downloadUrl;
+        final String sha256;
+
+        AssetEntry(String fileName, String downloadUrl, String sha256) {
+            this.fileName = fileName;
+            this.downloadUrl = downloadUrl;
+            this.sha256 = sha256;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -124,6 +153,85 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         isDarkMode = sharedPreferences.getBoolean("dark_mode", false);
         setTheme(isDarkMode ? R.style.AppTheme_Dark : R.style.AppTheme);
 
+        saveManager = new SaveManager(this);
+        containerManager = new ContainerManager(this);
+        contentsManager = new ContentsManager(this);
+
+        Intent intent = getIntent();
+        editInputControls = intent.getBooleanExtra("edit_input_controls", false);
+        if (editInputControls) {
+            selectedProfileId = intent.getIntExtra("selected_profile_id", 0);
+            mountStockDrawerUi(R.id.main_menu_input_controls, true);
+            return;
+        }
+
+        int selectedMenuItemId = intent.getIntExtra("selected_menu_item_id", 0);
+        if (selectedMenuItemId > 0) {
+            mountStockDrawerUi(selectedMenuItemId, false);
+            return;
+        }
+
+        // Shell-First boot: always show win7_desktop.html immediately
+        mountShellFirstUi();
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void mountShellFirstUi() {
+        shellHost = new FrameLayout(this);
+        shellHost.setBackgroundColor(Color.parseColor("#041124"));
+
+        win7WebView = new WebView(this);
+        win7WebView.setBackgroundColor(Color.parseColor("#041124"));
+
+        WebSettings ws = win7WebView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setAllowContentAccess(true);
+        ws.setDatabaseEnabled(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+
+        File fallbackRoot = new File(new File(getFilesDir(), "containers"), "default_7lite");
+        fallbackRoot.mkdirs();
+        win7WebView.addJavascriptInterface(new Lite7Bridge(this, 1, fallbackRoot), "Lite7Bridge");
+
+        win7WebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+                Log.d(TAG, "WebView: " + consoleMessage.message());
+                return super.onConsoleMessage(consoleMessage);
+            }
+        });
+
+        win7WebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                shellLoaded.set(true);
+                shellShown = true;
+                if (bootstrapStarted.compareAndSet(false, true)) {
+                    if (!requestAppPermissions()) {
+                        startReleaseManifestAndBootstrap();
+                    }
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
+                super.onReceivedError(view, errorCode, description, failingUrl);
+                notifyShellError("WebView error " + errorCode + ": " + description);
+            }
+        });
+
+        shellHost.addView(win7WebView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+        ));
+        setContentView(shellHost);
+        win7WebView.loadUrl(SHELL_ASSET_URL);
+    }
+
+    private void mountStockDrawerUi(int menuItemId, boolean isBackArrow) {
         setContentView(R.layout.main_activity);
 
         drawerLayout = findViewById(R.id.DrawerLayout);
@@ -134,113 +242,145 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(true);
-            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
+            actionBar.setHomeAsUpIndicator(
+                    isBackArrow ? R.drawable.icon_action_bar_back : R.drawable.icon_action_bar_menu
+            );
         }
 
         int textColor = isDarkMode ? Color.WHITE : Color.BLACK;
         setNavigationViewItemTextColor(navigationView, textColor);
 
-        saveManager = new SaveManager(this);
-        containerManager = new ContainerManager(this);
-        contentsManager = new ContentsManager(this);
+        MenuItem item = navigationView.getMenu().findItem(menuItemId);
+        if (item != null) {
+            onNavigationItemSelected(item);
+            navigationView.setCheckedItem(menuItemId);
+        }
+    }
 
-        Intent intent = getIntent();
-        editInputControls = intent.getBooleanExtra("edit_input_controls", false);
-        if (editInputControls) {
-            selectedProfileId = intent.getIntExtra("selected_profile_id", 0);
-            if (actionBar != null) {
-                actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
-            }
-            onNavigationItemSelected(navigationView.getMenu().findItem(R.id.main_menu_input_controls));
-            navigationView.setCheckedItem(R.id.main_menu_input_controls);
+    private void startReleaseManifestAndBootstrap() {
+        File marker = new File(new File(getFilesDir(), "containers/default_7lite"), ".provisioned_v1");
+        if (marker.exists()) {
+            startDefaultContainerFlow();
             return;
         }
 
-        int selectedMenuItemId = intent.getIntExtra("selected_menu_item_id", 0);
-        int menuItemId = selectedMenuItemId > 0 ? selectedMenuItemId : R.id.main_menu_containers;
-
-        if (actionBar != null) {
-            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
-        }
-        onNavigationItemSelected(navigationView.getMenu().findItem(menuItemId));
-        navigationView.setCheckedItem(menuItemId);
-
-        if (!requestAppPermissions()) {
-            startDefaultContainerFlow();
-        }
-    }
-private void ensureReleaseAssetsThenBootstrap(
-        String assetUrl,
-        String fileName,
-        String expectedSha256,
-        Runnable afterReady
-) {
-    File cacheDir = new File(getCacheDir(), "release_assets");
-    File localAsset = new File(cacheDir, fileName);
-
-    if (localAsset.exists() && localAsset.length() > 0) {
-        afterReady.run();
-        return;
+        notifyShellProgress(5, "Checking 7lite OS release manifest...");
+        ioExecutor.execute(() -> {
+            try {
+                List<AssetEntry> assets = fetchManifestAssets(MANIFEST_URL);
+                if (assets.isEmpty()) {
+                    runOnUiThread(this::startDefaultContainerFlow);
+                    return;
+                }
+                downloadAssetsSequentially(assets, 0, marker);
+            } catch (Exception e) {
+                String msg = e.getMessage() != null ? e.getMessage() : "Manifest check failed";
+                notifyShellError("Manifest check failed: " + msg + " (tap to continue)");
+                runOnUiThread(this::startDefaultContainerFlow);
+            }
+        });
     }
 
-    android.app.ProgressDialog progressDialog = new android.app.ProgressDialog(this);
-    progressDialog.setTitle("7lite OS");
-    progressDialog.setMessage("Downloading " + fileName + "...");
-    progressDialog.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
-    progressDialog.setMax(100);
-    progressDialog.setCancelable(false);
-    progressDialog.show();
+    private List<AssetEntry> fetchManifestAssets(String manifestUrl) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(manifestUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(20000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "7lite-OS");
 
-    ReleaseAssetDownloader.downloadAndVerify(
-            assetUrl,
-            localAsset,
-            expectedSha256,
-            new ReleaseAssetDownloader.Listener() {
-                @Override
-                public void onProgress(int percent, long downloadedBytes, long totalBytes) {
-                    if (percent >= 0) {
-                        progressDialog.setIndeterminate(false);
-                        progressDialog.setProgress(percent);
-                    } else {
-                        progressDialog.setIndeterminate(true);
-                    }
-                    double dlMb = downloadedBytes / (1024.0 * 1024.0);
-                    if (totalBytes > 0) {
-                        double totMb = totalBytes / (1024.0 * 1024.0);
-                        progressDialog.setMessage(String.format(
-                                Locale.US, "Downloading %s (%.1f / %.1f MB)", fileName, dlMb, totMb));
-                    } else {
-                        progressDialog.setMessage(String.format(
-                                Locale.US, "Downloading %s (%.1f MB)", fileName, dlMb));
-                    }
-                }
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return new ArrayList<>();
+            }
+            if (code < 200 || code >= 300) {
+                throw new IllegalStateException("HTTP " + code + " fetching manifest.json");
+            }
 
-                @Override
-                public void onCompleted(File verifiedFile) {
-                    if (progressDialog.isShowing()) progressDialog.dismiss();
-                    afterReady.run();
-                }
-
-                @Override
-                public void onError(String reason) {
-                    if (progressDialog.isShowing()) progressDialog.dismiss();
-                    isBootstrappingContainer = false;
-                    new AlertDialog.Builder(MainActivity.this)
-                            .setTitle("Download Failed")
-                            .setMessage(reason)
-                            .setPositiveButton("Retry", (d, w) ->
-                                    ensureReleaseAssetsThenBootstrap(assetUrl, fileName, expectedSha256, afterReady))
-                            .setNegativeButton("Close", (d, w) -> finish())
-                            .show();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line);
                 }
             }
-    );
-}
+
+            JSONObject json = new JSONObject(sb.toString());
+            JSONArray arr = json.optJSONArray("assets");
+            List<AssetEntry> list = new ArrayList<>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String fileName = item.optString("fileName", "");
+                String urlStr = item.optString("downloadUrl", "");
+                String sha256 = item.optString("sha256", "");
+                if (!fileName.isEmpty() && !urlStr.isEmpty()) {
+                    list.add(new AssetEntry(fileName, urlStr, sha256));
+                }
+            }
+            return list;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void downloadAssetsSequentially(List<AssetEntry> assets, int index, File marker) {
+        if (index >= assets.size()) {
+            try {
+                //noinspection ResultOfMethodCallIgnored
+                marker.createNewFile();
+            } catch (Exception ignored) {
+            }
+            runOnUiThread(this::startDefaultContainerFlow);
+            return;
+        }
+
+        AssetEntry entry = assets.get(index);
+        File target = new File(new File(getCacheDir(), "release_assets"), entry.fileName);
+        final int basePct = (index * 100) / assets.size();
+        final int spanPct = 100 / assets.size();
+
+        ReleaseAssetDownloader.downloadAndVerify(
+                entry.downloadUrl,
+                target,
+                entry.sha256,
+                new ReleaseAssetDownloader.Listener() {
+                    @Override
+                    public void onProgress(int percent, long downloadedBytes, long totalBytes) {
+                        int scaled = percent >= 0 ? basePct + ((percent * spanPct) / 100) : basePct;
+                        String label = String.format(
+                                Locale.US,
+                                "Downloading %s (%.1f MB)",
+                                entry.fileName,
+                                downloadedBytes / (1024.0 * 1024.0)
+                        );
+                        notifyShellProgress(scaled, label);
+                    }
+
+                    @Override
+                    public void onCompleted(File verifiedFile) {
+                        downloadAssetsSequentially(assets, index + 1, marker);
+                    }
+
+                    @Override
+                    public void onError(String reason) {
+                        notifyShellError("Failed " + entry.fileName + ": " + reason);
+                        runOnUiThread(MainActivity.this::startDefaultContainerFlow);
+                    }
+                }
+        );
+    }
 
     private void startDefaultContainerFlow() {
         if (isBootstrappingContainer) return;
         isBootstrappingContainer = true;
 
+        notifyShellProgress(92, "Preparing 7lite OS runtime...");
         ImageFsInstaller.installIfNeeded(this, () ->
             checkForAndInstallAssetContents(() -> {
                 List<Container> containers = containerManager.getContainers();
@@ -259,15 +399,76 @@ private void ensureReleaseAssetsThenBootstrap(
                             launchFirstContainer();
                         } else {
                             isBootstrappingContainer = false;
+                            notifyContainerReady(1, null);
                             Log.e(TAG, "Failed to auto-create default 7lite OS container");
                         }
                     }));
                 } catch (JSONException e) {
                     isBootstrappingContainer = false;
+                    notifyContainerReady(1, null);
                     Log.e(TAG, "Invalid default container JSON", e);
                 }
             })
         );
+    }
+
+    private void launchFirstContainer() {
+        List<Container> containers = containerManager.getContainers();
+        if (containers == null || containers.isEmpty()) {
+            isBootstrappingContainer = false;
+            notifyContainerReady(1, null);
+            return;
+        }
+
+        Container active = containers.get(0);
+        File containerRoot = active.getRootDir();
+        runOnUiThread(() -> {
+            rebindBridge(active.id, containerRoot);
+            notifyContainerReady(active.id, containerRoot);
+            maybePromptAllFilesAccess();
+        });
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void rebindBridge(int containerId, @Nullable File containerRoot) {
+        if (win7WebView == null) return;
+        File root = containerRoot != null ? containerRoot : new File(getFilesDir(), "containers/default_7lite");
+        win7WebView.removeJavascriptInterface("Lite7Bridge");
+        win7WebView.addJavascriptInterface(new Lite7Bridge(this, containerId, root), "Lite7Bridge");
+    }
+
+    private void notifyShellProgress(int pct, String label) {
+        String js = "window.onAssetDownloadProgress && window.onAssetDownloadProgress("
+                + pct + "," + JSONObject.quote(label) + ");";
+        evalJs(js);
+    }
+
+    private void notifyShellError(String message) {
+        String js = "window.onAssetDownloadError && window.onAssetDownloadError("
+                + JSONObject.quote(message) + ");";
+        evalJs(js);
+    }
+
+    private void notifyContainerReady(int containerId, @Nullable File containerRoot) {
+        JSONObject info = new JSONObject();
+        try {
+            info.put("containerId", DEFAULT_CONTAINER_NAME);
+            info.put("numericId", containerId);
+            info.put("driver", "Turnip + DXVK");
+            if (containerRoot != null) info.put("rootDir", containerRoot.getAbsolutePath());
+        } catch (Exception ignored) {
+        }
+        String js = "window.onContainerReady && window.onContainerReady("
+                + JSONObject.quote(info.toString()) + ");";
+        evalJs(js);
+    }
+
+    private void evalJs(String js) {
+        runOnUiThread(() -> {
+            if (win7WebView != null && shellLoaded.get()) {
+                win7WebView.evaluateJavascript(js, null);
+            }
+        });
     }
 
     private void maybePromptAllFilesAccess() {
@@ -278,59 +479,6 @@ private void ensureReleaseAssetsThenBootstrap(
         }
     }
 
-    private void launchFirstContainer() {
-        List<Container> containers = containerManager.getContainers();
-        if (containers == null || containers.isEmpty()) {
-            isBootstrappingContainer = false;
-            return;
-        }
-
-        Container active = containers.get(0);
-        File containerRoot = active.getRootDir(); // Confirm exact getter name in your Container class
-
-        runOnUiThread(() -> showWin7Shell(active.id, containerRoot));
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private void showWin7Shell(int containerId, @Nullable File containerRoot) {
-        if (shellShown && win7WebView != null) {
-            maybePromptAllFilesAccess();
-            return;
-        }
-        shellShown = true;
-
-        win7WebView = new WebView(this);
-        WebSettings ws = win7WebView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setAllowFileAccess(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-
-        win7WebView.addJavascriptInterface(
-                new Lite7Bridge(this, containerId, containerRoot),
-                "Lite7Bridge"
-        );
-
-        win7WebView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                String readyJson = "{\"containerId\":\"" + DEFAULT_CONTAINER_NAME + "\",\"driver\":\"Turnip + DXVK\"}";
-                view.evaluateJavascript(
-                        "window.onContainerReady(" + JSONObject.quote(readyJson) + ")",
-                        null
-                );
-            }
-        });
-
-        setContentView(win7WebView);
-        win7WebView.loadUrl(SHELL_ASSET_URL);
-        maybePromptAllFilesAccess();
-    }
-
-    /**
-     * Scan assets/contents/ for *.wcp bundles and install the ones that do
-     * not already exist in /files/contents/<Type>/<verDir>/.
-     */
     private void checkForAndInstallAssetContents(@Nullable Runnable onCompletion) {
         Executors.newSingleThreadExecutor().execute(() -> {
             PreloaderDialog spinner = new PreloaderDialog(this);
@@ -345,7 +493,7 @@ private void ensureReleaseAssetsThenBootstrap(
                     for (File typeDir : typeDirs) {
                         if (!typeDir.isDirectory()) continue;
 
-                        String typeKey = typeDir.getName().toLowerCase();
+                        String typeKey = typeDir.getName().toLowerCase(Locale.ROOT);
                         Set<String> vers = new HashSet<>();
 
                         File[] verDirs = typeDir.listFiles();
@@ -354,7 +502,7 @@ private void ensureReleaseAssetsThenBootstrap(
                                 if (!verDir.isDirectory()) continue;
                                 String dirName = verDir.getName();
 
-                                String cleaned = dirName.toLowerCase().replace('_', '-');
+                                String cleaned = dirName.toLowerCase(Locale.ROOT).replace('_', '-');
                                 String dupPrefix = typeKey + "-";
                                 if (cleaned.startsWith(dupPrefix)) {
                                     cleaned = cleaned.substring(dupPrefix.length());
@@ -381,10 +529,10 @@ private void ensureReleaseAssetsThenBootstrap(
                             base.indexOf('_') == -1 ? Integer.MAX_VALUE : base.indexOf('_'));
                     if (sep == Integer.MAX_VALUE) continue;
 
-                    String typeKey = base.substring(0, sep).toLowerCase();
+                    String typeKey = base.substring(0, sep).toLowerCase(Locale.ROOT);
                     String verRaw = base.substring(sep + 1);
 
-                    String verNorm = verRaw.toLowerCase().replace('_', '-');
+                    String verNorm = verRaw.toLowerCase(Locale.ROOT).replace('_', '-');
                     String verNoV = verNorm.startsWith("v") ? verNorm.substring(1) : verNorm;
 
                     Set<String> vers = installed.get(typeKey);
@@ -479,9 +627,9 @@ private void ensureReleaseAssetsThenBootstrap(
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startDefaultContainerFlow();
+                startReleaseManifestAndBootstrap();
             } else {
-                finish();
+                startDefaultContainerFlow();
             }
         }
     }
@@ -493,13 +641,9 @@ private void ensureReleaseAssetsThenBootstrap(
         Log.d("WinActivity", "onActivityResult called with requestCode: " + requestCode + " and resultCode: " + resultCode);
 
         if (saveSettingsDialog != null && saveSettingsDialog.isShowing()) {
-            Log.d("WinActivity", "Forwarding result to SaveSettingsDialog");
             saveSettingsDialog.onActivityResult(requestCode, resultCode, data);
         } else if (saveEditDialog != null && saveEditDialog.isShowing()) {
-            Log.d("WinActivity", "Forwarding result to SaveEditDialog");
             saveEditDialog.onActivityResult(requestCode, resultCode, data);
-        } else {
-            Log.d("WinActivity", "No dialog found for request code: " + requestCode);
         }
     }
 
@@ -512,13 +656,9 @@ private void ensureReleaseAssetsThenBootstrap(
 
     public void showSaveEditDialog(Save saveToEdit) {
         saveEditDialog = new SaveEditDialog(this, saveManager, containerManager, saveToEdit);
-
-        if (isDarkMode) {
-            saveEditDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background_dark);
-        } else {
-            saveEditDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background);
-        }
-
+        saveEditDialog.getWindow().setBackgroundDrawableResource(
+                isDarkMode ? R.drawable.content_dialog_background_dark : R.drawable.content_dialog_background
+        );
         saveEditDialog.show();
     }
 
@@ -540,16 +680,20 @@ private void ensureReleaseAssetsThenBootstrap(
             return;
         }
 
-        FragmentManager fragmentManager = getSupportFragmentManager();
-        List<Fragment> fragments = fragmentManager.getFragments();
-        for (Fragment fragment : fragments) {
-            if (fragment instanceof ContainersFragment && fragment.isVisible()) {
-                finish();
-                return;
+        if (drawerLayout != null) {
+            FragmentManager fragmentManager = getSupportFragmentManager();
+            List<Fragment> fragments = fragmentManager.getFragments();
+            for (Fragment fragment : fragments) {
+                if (fragment instanceof ContainersFragment && fragment.isVisible()) {
+                    finish();
+                    return;
+                }
             }
+            show(new ContainersFragment(), true);
+            return;
         }
 
-        show(new ContainersFragment(), true);
+        super.onBackPressed();
     }
 
     @Override
@@ -564,6 +708,7 @@ private void ensureReleaseAssetsThenBootstrap(
             win7WebView.destroy();
             win7WebView = null;
         }
+        ioExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -590,7 +735,7 @@ private void ensureReleaseAssetsThenBootstrap(
 
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
-        if (menuItem.getItemId() == android.R.id.home) {
+        if (menuItem.getItemId() == android.R.id.home && drawerLayout != null) {
             if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
                 drawerLayout.closeDrawer(GravityCompat.START);
             } else {
@@ -609,13 +754,9 @@ private void ensureReleaseAssetsThenBootstrap(
                 showSaveEditDialog(saveToEdit);
             } else {
                 saveSettingsDialog = new SaveSettingsDialog(this, saveManager, containerManager);
-
-                if (isDarkMode) {
-                    saveSettingsDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background_dark);
-                } else {
-                    saveSettingsDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background);
-                }
-
+                saveSettingsDialog.getWindow().setBackgroundDrawableResource(
+                        isDarkMode ? R.drawable.content_dialog_background_dark : R.drawable.content_dialog_background
+                );
                 saveSettingsDialog.show();
             }
             return true;
@@ -625,6 +766,7 @@ private void ensureReleaseAssetsThenBootstrap(
     }
 
     public void toggleDrawer() {
+        if (drawerLayout == null) return;
         if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
             drawerLayout.closeDrawer(GravityCompat.START);
         } else {
@@ -651,7 +793,7 @@ private void ensureReleaseAssetsThenBootstrap(
                 break;
             case R.id.main_menu_controller_assignment:
                 ControllerAssignmentDialog.show(this);
-                drawerLayout.closeDrawers();
+                if (drawerLayout != null) drawerLayout.closeDrawers();
                 break;
             case R.id.main_menu_box_rc:
                 show(new Box86_64RCFragment(), false);
@@ -676,6 +818,7 @@ private void ensureReleaseAssetsThenBootstrap(
     }
 
     private void show(Fragment fragment, boolean reverse) {
+        if (drawerLayout == null) return;
         FragmentManager fragmentManager = getSupportFragmentManager();
         if (reverse) {
             fragmentManager.beginTransaction()
@@ -695,12 +838,9 @@ private void ensureReleaseAssetsThenBootstrap(
     private void showAboutDialog() {
         ContentDialog dialog = new ContentDialog(this, R.layout.about_dialog);
         dialog.findViewById(R.id.LLBottomBar).setVisibility(View.GONE);
-
-        if (isDarkMode) {
-            dialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background_dark);
-        } else {
-            dialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background);
-        }
+        dialog.getWindow().setBackgroundDrawableResource(
+                isDarkMode ? R.drawable.content_dialog_background_dark : R.drawable.content_dialog_background
+        );
 
         try {
             final PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
