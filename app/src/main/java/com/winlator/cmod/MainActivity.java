@@ -63,12 +63,13 @@ import com.winlator.cmod.saves.Save;
 import com.winlator.cmod.saves.SaveManager;
 import com.winlator.cmod.xenvironment.ImageFsInstaller;
 
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -76,6 +77,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -86,6 +88,8 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
     public static final @IntRange(from = 1, to = 19) byte CONTAINER_PATTERN_COMPRESSION_LEVEL = 9;
@@ -99,8 +103,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private static final String SHELL_ASSET_URL = "file:///android_asset/win7_desktop.html";
     private static final String REPO_SLUG = "shassanathar1/7lite-os";
     private static final String RELEASE_TAG = "latest";
-    private static final String MANIFEST_URL =
-            "https://github.com/" + REPO_SLUG + "/releases/download/" + RELEASE_TAG + "/manifest.json";
+    private static final String ASSET_ZIP_URL =
+            "https://github.com/" + REPO_SLUG + "/releases/download/" + RELEASE_TAG + "/7lite-assets.zip";
+    private static final String ASSET_ZIP_SHA_URL =
+            "https://github.com/" + REPO_SLUG + "/releases/download/" + RELEASE_TAG + "/7lite-assets.zip.sha256";
 
     private DrawerLayout drawerLayout;
     public final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
@@ -127,18 +133,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     private boolean isDarkMode;
     private boolean allAccessFilesDialogDismissed = false;
-
-    private static final class AssetEntry {
-        final String fileName;
-        final String downloadUrl;
-        final String sha256;
-
-        AssetEntry(String fileName, String downloadUrl, String sha256) {
-            this.fileName = fileName;
-            this.downloadUrl = downloadUrl;
-            this.sha256 = sha256;
-        }
-    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -204,6 +198,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
         File fallbackRoot = new File(new File(getFilesDir(), "containers"), "default_7lite");
+        //noinspection ResultOfMethodCallIgnored
         fallbackRoot.mkdirs();
         win7WebView.addJavascriptInterface(new Lite7Bridge(this, 1, fallbackRoot), "Lite7Bridge");
 
@@ -234,7 +229,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 flushPendingJs();
                 if (bootstrapStarted.compareAndSet(false, true)) {
                     if (!requestAppPermissions()) {
-                        startReleaseManifestAndBootstrap();
+                        startSingleZipBootstrap();
                     }
                 }
             }
@@ -321,124 +316,175 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
     }
 
-    private void startReleaseManifestAndBootstrap() {
-        File marker = new File(new File(getFilesDir(), "containers/default_7lite"), ".provisioned_v1");
-        if (marker.exists()) {
+    private void startSingleZipBootstrap() {
+        File containerDir = new File(getFilesDir(), "containers/default_7lite");
+        File marker = new File(containerDir, ".provisioned_v1");
+        if (marker.exists() && hasAnyContainerContent(containerDir)) {
             startDefaultContainerFlow();
             return;
         }
 
-        notifyShellProgress(5, "Checking 7lite OS release manifest...", RELEASE_TAG, "Manifest");
         ioExecutor.execute(() -> {
+            File cacheDir = new File(getCacheDir(), "release_assets");
+            //noinspection ResultOfMethodCallIgnored
+            cacheDir.mkdirs();
+            File zipFile = new File(cacheDir, "7lite-assets.zip");
+
             try {
-                List<AssetEntry> assets = fetchManifestAssets(MANIFEST_URL);
-                if (assets.isEmpty()) {
-                    runOnUiThread(this::startDefaultContainerFlow);
-                    return;
+                notifyShellProgress(10, "Downloading 7lite-assets.zip...", "Single archive bootstrap", "Download");
+                downloadFileWithProgress(ASSET_ZIP_URL, zipFile, 10, 65, "7lite-assets.zip");
+
+                String expectedSha = fetchOptionalSha256(ASSET_ZIP_SHA_URL);
+                if (!expectedSha.isEmpty()) {
+                    notifyShellProgress(68, "Verifying checksum...", "7lite-assets.zip", "Verify");
+                    String actualSha = sha256Hex(zipFile);
+                    if (!expectedSha.equalsIgnoreCase(actualSha)) {
+                        throw new IllegalStateException("SHA-256 mismatch for 7lite-assets.zip");
+                    }
                 }
-                downloadAssetsSequentially(assets, 0, marker);
-            } catch (Exception e) {
-                String msg = e.getMessage() != null ? e.getMessage() : "Manifest check failed";
-                notifyShellError("Manifest check failed: " + msg + " (tap to continue)");
+
+                notifyShellProgress(72, "Extracting 7lite-assets.zip...", "Unpacking system files", "Extract");
+                File extractTarget = new File(getFilesDir(), "imagefs");
+                extractZipSafely(zipFile, extractTarget, 72, 90);
+
+                //noinspection ResultOfMethodCallIgnored
+                containerDir.mkdirs();
+                //noinspection ResultOfMethodCallIgnored
+                marker.createNewFile();
+
                 runOnUiThread(this::startDefaultContainerFlow);
+            } catch (Exception e) {
+                String msg = e.getMessage() != null ? e.getMessage() : "Extraction failed";
+                Log.e(TAG, "Single-ZIP bootstrap failed", e);
+                notifyShellError("Unable to install system files: " + msg);
             }
         });
     }
 
-    private List<AssetEntry> fetchManifestAssets(String manifestUrl) throws Exception {
+    private boolean hasAnyContainerContent(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (!".provisioned_v1".equals(f.getName())) return true;
+        }
+        return false;
+    }
+
+    private void downloadFileWithProgress(String urlStr, File outFile, int startPct, int endPct, String label) throws Exception {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(manifestUrl);
+            URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(15000);
-            conn.setReadTimeout(20000);
+            conn.setReadTimeout(30000);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", "7lite-OS");
 
             int code = conn.getResponseCode();
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return new ArrayList<>();
+                return;
             }
             if (code < 200 || code >= 300) {
-                throw new IllegalStateException("HTTP " + code + " fetching manifest.json");
+                throw new IllegalStateException("HTTP " + code + " downloading " + label);
             }
 
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line);
+            long total = conn.getContentLengthLong();
+            long readSoFar = 0;
+            byte[] buf = new byte[65536];
+
+            try (InputStream in = conn.getInputStream();
+                 OutputStream out = new FileOutputStream(outFile)) {
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    readSoFar += n;
+                    int pct = total > 0
+                            ? startPct + (int) (((readSoFar * 100L) / total) * (endPct - startPct) / 100L)
+                            : startPct;
+                    String detail = String.format(Locale.US, "%.1f MB downloaded", readSoFar / (1024.0 * 1024.0));
+                    notifyShellProgress(pct, "Downloading " + label, detail, "Download");
                 }
             }
-
-            JSONObject json = new JSONObject(sb.toString());
-            JSONArray arr = json.optJSONArray("assets");
-            List<AssetEntry> list = new ArrayList<>();
-            if (arr == null) return list;
-
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject item = arr.optJSONObject(i);
-                if (item == null) continue;
-                String fileName = item.optString("fileName", "");
-                String urlStr = item.optString("downloadUrl", "");
-                String sha256 = item.optString("sha256", "");
-                if (!fileName.isEmpty() && !urlStr.isEmpty()) {
-                    list.add(new AssetEntry(fileName, urlStr, sha256));
-                }
-            }
-            return list;
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
-    private void downloadAssetsSequentially(List<AssetEntry> assets, int index, File marker) {
-        if (index >= assets.size()) {
-            try {
-                //noinspection ResultOfMethodCallIgnored
-                marker.createNewFile();
-            } catch (Exception ignored) {
+    private String fetchOptionalSha256(String shaUrl) {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(shaUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setInstanceFollowRedirects(true);
+            if (conn.getResponseCode() != 200) return "";
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line = br.readLine();
+                if (line == null) return "";
+                return line.trim().split("\\s+")[0];
             }
-            runOnUiThread(this::startDefaultContainerFlow);
-            return;
+        } catch (Exception ignored) {
+            return "";
+        } finally {
+            if (conn != null) conn.disconnect();
         }
+    }
 
-        AssetEntry entry = assets.get(index);
-        File target = new File(new File(getCacheDir(), "release_assets"), entry.fileName);
-        final int basePct = (index * 100) / assets.size();
-        final int spanPct = 100 / assets.size();
+    private String sha256Hex(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] buf = new byte[65536];
+        try (InputStream in = new FileInputStream(file)) {
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                digest.update(buf, 0, n);
+            }
+        }
+        byte[] hash = digest.digest();
+        StringBuilder sb = new StringBuilder(hash.length * 2);
+        for (byte b : hash) sb.append(String.format(Locale.US, "%02x", b));
+        return sb.toString();
+    }
 
-        ReleaseAssetDownloader.downloadAndVerify(
-                entry.downloadUrl,
-                target,
-                entry.sha256,
-                new ReleaseAssetDownloader.Listener() {
-                    @Override
-                    public void onProgress(int percent, long downloadedBytes, long totalBytes) {
-                        int scaled = percent >= 0 ? basePct + ((percent * spanPct) / 100) : basePct;
-                        String detail = String.format(
-                                Locale.US,
-                                "Asset %d/%d • %.1f MB downloaded",
-                                index + 1,
-                                assets.size(),
-                                downloadedBytes / (1024.0 * 1024.0)
-                        );
-                        notifyShellProgress(scaled, "Downloading " + entry.fileName, detail, "Download");
+    private void extractZipSafely(File zipFile, File destDir, int startPct, int endPct) throws Exception {
+        if (!zipFile.exists() || zipFile.length() == 0) return;
+        //noinspection ResultOfMethodCallIgnored
+        destDir.mkdirs();
+        String canonicalRoot = destDir.getCanonicalPath() + File.separator;
+        long totalBytes = Math.max(1L, zipFile.length());
+        long processed = 0;
+        byte[] buf = new byte[65536];
+
+        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                File out = new File(destDir, entry.getName());
+                String canonicalOut = out.getCanonicalPath();
+                if (!canonicalOut.startsWith(canonicalRoot) && !canonicalOut.equals(destDir.getCanonicalPath())) {
+                    throw new SecurityException("Blocked zip slip entry: " + entry.getName());
+                }
+                if (entry.isDirectory()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    out.mkdirs();
+                } else {
+                    File parent = out.getParentFile();
+                    if (parent != null) {
+                        //noinspection ResultOfMethodCallIgnored
+                        parent.mkdirs();
                     }
-
-                    @Override
-                    public void onCompleted(File verifiedFile) {
-                        downloadAssetsSequentially(assets, index + 1, marker);
-                    }
-
-                    @Override
-                    public void onError(String reason) {
-                        notifyShellError("Failed " + entry.fileName + ": " + reason);
-                        runOnUiThread(MainActivity.this::startDefaultContainerFlow);
+                    try (OutputStream fos = new FileOutputStream(out)) {
+                        int n;
+                        while ((n = zis.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                        }
                     }
                 }
-        );
+                processed += Math.max(1L, entry.getCompressedSize() > 0 ? entry.getCompressedSize() : 4096L);
+                int pct = startPct + (int) (Math.min(100L, (processed * 100L) / totalBytes) * (endPct - startPct) / 100L);
+                notifyShellProgress(pct, "Extracting system files...", entry.getName(), "Extract");
+                zis.closeEntry();
+            }
+        }
     }
 
     private void startDefaultContainerFlow() {
@@ -668,7 +714,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
                 ContentsManager cm = new ContentsManager(this);
                 File tmpDir = new File(getCacheDir(), "wcp_asset_tmp");
-                if (!tmpDir.exists()) tmpDir.mkdirs();
+                if (!tmpDir.exists()) //noinspection ResultOfMethodCallIgnored
+                    tmpDir.mkdirs();
 
                 for (String asset : toInstall) {
                     if (!spinnerShown) {
@@ -703,6 +750,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                                 }
                             };
                     cm.extraContentFile(Uri.fromFile(tmp), cb);
+                    //noinspection ResultOfMethodCallIgnored
                     tmp.delete();
                 }
             } catch (Exception e) {
@@ -736,7 +784,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startReleaseManifestAndBootstrap();
+                startSingleZipBootstrap();
             } else {
                 startDefaultContainerFlow();
             }
