@@ -82,10 +82,25 @@ jobs:
             fi
           done
 
-      - name: Build Android APK
+            - name: Build Android APK
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew assembleRelease --no-daemon
+          attempt=1
+          max_attempts=3
+          until ./gradlew assembleRelease --no-daemon; do
+            rm -rf app/build/outputs/apk
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "Gradle failed after $max_attempts attempts; clean retry offline..."
+              ./gradlew clean assembleRelease --no-daemon --offline
+              break
+            fi
+            sleep_sec=$((attempt * 20))
+            echo "Gradle hit transient error (attempt $attempt/$max_attempts), sleeping ${sleep_sec}s..."
+            sleep "$sleep_sec"
+            attempt=$((attempt + 1))
+          done
+          
 
       - name: Stage APK
         run: |
