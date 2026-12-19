@@ -1,703 +1,355 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>7lite OS — Windows 7 Shell</title>
-  <style>
-    :root {
-      --aero-glass: rgba(17, 56, 108, 0.72);
-      --aero-border: rgba(255, 255, 255, 0.45);
-      --win-bg: #eef4fb;
-      --win-text: #102033;
-      --accent: #1d6fd8;
-      --accent-soft: rgba(56, 148, 255, 0.25);
-    }
-
-    * {
-      box-sizing: border-box;
-      user-select: none;
-      -webkit-tap-highlight-color: transparent;
-    }
-
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      overflow: hidden;
-      font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
-      background: radial-gradient(circle at 22% 28%, #68b5ff 0%, #1d63b8 42%, #082046 100%);
-      color: #fff;
-    }
-
-    #desktop {
-      position: relative;
-      width: 100%;
-      height: calc(100% - 44px);
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .icons {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      width: 96px;
-    }
-
-    .icon-btn {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      padding: 8px 4px;
-      border: 1px solid transparent;
-      border-radius: 4px;
-      background: transparent;
-      color: #fff;
-      cursor: pointer;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
-    }
-
-    .icon-btn:hover,
-    .icon-btn.selected {
-      background: var(--accent-soft);
-      border-color: rgba(185, 224, 255, 0.65);
-    }
-
-    .icon-glyph {
-      width: 38px;
-      height: 32px;
-      border-radius: 5px;
-      display: grid;
-      place-items: center;
-      font-size: 19px;
-      background: linear-gradient(180deg, rgba(255,255,255,0.35), rgba(20,76,145,0.75));
-      border: 1px solid rgba(255,255,255,0.55);
-      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
-    }
-
-    .icon-label {
-      font-size: 12px;
-      text-align: center;
-      line-height: 1.2;
-      word-break: break-word;
-    }
-
-    .window {
-      position: absolute;
-      top: 16px;
-      left: 16px;
-      right: 16px;
-      bottom: 56px;
-      display: none;
-      flex-direction: column;
-      background: var(--aero-glass);
-      backdrop-filter: blur(10px);
-      border: 1px solid var(--aero-border);
-      border-radius: 8px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
-      overflow: hidden;
-      z-index: 20;
-    }
-
-    .window.open {
-      display: flex;
-    }
-
-    .titlebar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 7px 10px;
-      font-size: 13px;
-      font-weight: 600;
-      color: #fff;
-      text-shadow: 0 1px 2px rgba(0,0,0,0.65);
-    }
-
-    .win-controls {
-      display: flex;
-      gap: 4px;
-    }
-
-    .win-btn {
-      width: 30px;
-      height: 22px;
-      border: 1px solid rgba(255,255,255,0.45);
-      border-radius: 3px;
-      background: rgba(255,255,255,0.18);
-      color: #fff;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    .win-btn.close {
-      background: linear-gradient(180deg, #e88b7a, #b32d1c);
-    }
-
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 8px;
-      background: #dce8f6;
-      border-bottom: 1px solid #b5c9e0;
-    }
-
-    .nav-btn {
-      padding: 4px 10px;
-      border: 1px solid #9ab4d0;
-      border-radius: 3px;
-      background: #f5f9fe;
-      color: #102033;
-      font-size: 12px;
-      cursor: pointer;
-    }
-
-    .path-input {
-      flex: 1;
-      padding: 5px 8px;
-      border: 1px solid #8fa8c5;
-      border-radius: 3px;
-      background: #fff;
-      color: #102033;
-      font-size: 12px;
-    }
-
-    .explorer-body {
-      flex: 1;
-      display: flex;
-      background: var(--win-bg);
-      color: var(--win-text);
-      min-height: 0;
-    }
-
-    .sidebar {
-      width: 148px;
-      padding: 10px 8px;
-      border-right: 1px solid #c7d6e6;
-      background: #f5f9fd;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      overflow-y: auto;
-    }
-
-    .side-section {
-      font-size: 11px;
-      font-weight: 700;
-      color: #365c87;
-      margin: 6px 4px 2px;
-    }
-
-    .side-item {
-      padding: 6px 8px;
-      border-radius: 3px;
-      font-size: 12px;
-      color: #102033;
-      background: transparent;
-      border: 1px solid transparent;
-      text-align: left;
-      cursor: pointer;
-    }
-
-    .side-item.active {
-      background: #cde3fb;
-      border-color: #7fb2e8;
-      font-weight: 600;
-    }
-
-    .file-pane {
-      flex: 1;
-      padding: 10px;
-      overflow-y: auto;
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-      gap: 10px;
-      align-content: start;
-    }
-
-    .entry {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-      padding: 8px 6px;
-      border-radius: 4px;
-      border: 1px solid transparent;
-      cursor: pointer;
-      text-align: center;
-      font-size: 12px;
-    }
-
-    .entry:hover {
-      background: #dcebfa;
-      border-color: #8ab8e8;
-    }
-
-    .entry-badge {
-      font-size: 10px;
-      font-weight: 700;
-      padding: 2px 6px;
-      border-radius: 3px;
-      background: #d3e4f7;
-      color: #163d68;
-    }
-
-    .empty-state {
-      grid-column: 1 / -1;
-      color: #4f647d;
-      font-size: 13px;
-      padding: 18px 8px;
-    }
-
-    .app-surface {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      background: #fff;
-      color: #102033;
-      padding: 10px;
-      gap: 8px;
-    }
-
-    textarea {
-      flex: 1;
-      width: 100%;
-      resize: none;
-      border: 1px solid #9ab4d0;
-      border-radius: 3px;
-      padding: 8px;
-      font-family: Consolas, monospace;
-      font-size: 13px;
-    }
-
-    .status-bar {
-      padding: 5px 10px;
-      font-size: 11px;
-      background: #e6eff9;
-      border-top: 1px solid #c3d4e8;
-      color: #213752;
-      display: flex;
-      justify-content: space-between;
-      gap: 8px;
-    }
-
-    #taskbar {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      height: 44px;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      padding: 0 8px;
-      background: linear-gradient(180deg, rgba(46, 98, 158, 0.88), rgba(10, 29, 58, 0.96));
-      border-top: 1px solid rgba(255, 255, 255, 0.45);
-      z-index: 40;
-    }
-
-    #startBtn {
-      width: 38px;
-      height: 38px;
-      border-radius: 50%;
-      border: 1px solid rgba(255,255,255,0.75);
-      background: radial-gradient(circle at 35% 30%, #7ad0ff, #1d6fd8 62%, #0a2a58 100%);
-      color: #fff;
-      font-weight: 700;
-      font-size: 16px;
-      cursor: pointer;
-      box-shadow: 0 0 10px rgba(80, 185, 255, 0.7);
-    }
-
-    .task-pill {
-      padding: 6px 10px;
-      border-radius: 3px;
-      border: 1px solid rgba(255,255,255,0.35);
-      background: rgba(255,255,255,0.16);
-      color: #fff;
-      font-size: 12px;
-      cursor: pointer;
-    }
-
-    .task-status {
-      margin-left: auto;
-      font-size: 11px;
-      white-space: nowrap;
-      color: #dff1ff;
-    }
-
-    .clock-box {
-      text-align: right;
-      font-size: 11px;
-      line-height: 1.25;
-      color: #fff;
-      min-width: 72px;
-    }
-
-    #bootOverlay {
-      position: fixed;
-      inset: 0;
-      background: radial-gradient(circle at 50% 35%, #163b6d, #040d1b 80%);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 14px;
-      z-index: 100;
-      padding: 24px;
-      text-align: center;
-    }
-
-    #bootOverlay.hidden {
-      display: none;
-    }
-
-    .progress-wrap {
-      width: min(320px, 85vw);
-      height: 10px;
-      border-radius: 999px;
-      border: 1px solid rgba(255,255,255,0.45);
-      background: rgba(0,0,0,0.45);
-      overflow: hidden;
-    }
-
-    #progressBar {
-      width: 10%;
-      height: 100%;
-      background: linear-gradient(90deg, #32a8ff, #9be0ff);
-      transition: width 0.2s ease;
-    }
-
-    #bootError {
-      color: #ffd1a6;
-      font-size: 12px;
-      max-width: 340px;
-      min-height: 18px;
-    }
-  </style>
+<meta charset="utf-8">
+<title>Windows 7 Desktop</title>
+<meta name="claude:search" content="A Windows 7 style desktop in the browser. It has an Aero glass taskbar, Start menu, draggable windows, a clock, and working Notepad, Calculator, Paint and Computer apps, plus a desktop right-click menu (refresh, new folder, personalize wallpaper, screen resolution). Similar to a Windows 7 web simulator or desktop emulator.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1b5fa8">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;background:#000;font:12px "Segoe UI",Tahoma,Arial,sans-serif;user-select:none;touch-action:manipulation}
+#desk{position:relative;height:100%;margin:0 auto;overflow:hidden;background:radial-gradient(ellipse at 70% 30%,#7fd0ff 0,#2a8fd8 28%,#0e4f9c 60%,#06224d 100%)}
+#desk:before{content:"";position:absolute;inset:0;background:conic-gradient(from 200deg at 72% 38%,transparent,rgba(255,255,255,.18),transparent 12%,rgba(255,255,255,.1) 20%,transparent 30%)}
+body.shell-locked #desk,body.shell-locked #tray{pointer-events:none;filter:blur(2px)}
+#icons{position:absolute;left:6px;top:6px;display:flex;flex-direction:column;flex-wrap:wrap;height:calc(100% - 50px);gap:4px}
+.ic{width:76px;padding:5px 2px;text-align:center;color:#fff;text-shadow:0 1px 3px #000,0 0 3px #000;border:1px solid transparent;border-radius:3px;cursor:default}
+.ic:hover,.ic.sel{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.45)}
+.ic b{display:block;font-size:34px;line-height:40px;font-weight:400}
+.win{position:absolute;display:flex;flex-direction:column;min-width:240px;min-height:140px;background:rgba(130,190,235,.72);backdrop-filter:blur(8px);border:1px solid #1d3f66;border-radius:7px 7px 0 0;box-shadow:0 0 0 1px rgba(255,255,255,.55) inset,0 8px 30px rgba(0,0,0,.55);padding:0 6px 6px}
+.win.off{box-shadow:0 0 0 1px rgba(255,255,255,.4) inset,0 3px 12px rgba(0,0,0,.4);background:rgba(190,215,235,.7)}
+.win.max{inset:0 0 40px 0!important;width:auto!important;height:auto!important;border-radius:0}
+.win.min{display:none}
+.tb{display:flex;align-items:center;height:30px;padding-left:2px;cursor:default;touch-action:none}
+.tb span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#000;text-shadow:0 0 8px #fff,0 0 8px #fff,0 0 4px #fff;font-size:12px}
+.wb{display:flex;margin-top:-6px}
+.wb i{font-style:normal;width:27px;height:18px;line-height:16px;text-align:center;color:#fff;font-size:11px;border:1px solid #2a3f5c;background:linear-gradient(#cfe0f3,#7da3cd 48%,#4f7fb5 52%,#7fa9d6);text-shadow:0 0 2px #123}
+.wb i:first-child{border-radius:0 0 0 4px}
+.wb i.x{width:45px;border-radius:0 0 4px 0;background:linear-gradient(#e9a898,#cf5a43 48%,#b02c14 52%,#d9604a)}
+.wb i:hover{filter:brightness(1.18)}
+.body{flex:1;background:#fff;border:1px solid #5b7da3;overflow:auto;position:relative;display:flex;flex-direction:column;min-height:0;color:#000}
+.body textarea{flex:1;border:0;outline:0;resize:none;padding:4px;font:13px Consolas,monospace;user-select:text}
+.menu{background:linear-gradient(#fff,#e8eef6);border-bottom:1px solid #c5d0de;padding:2px 6px;display:flex;gap:12px;color:#222;align-items:center}
+.calc{padding:8px;background:#e9eef5;height:100%}
+.calc output{display:block;background:#fff;border:1px solid #7a8da8;text-align:right;font:22px Consolas,monospace;padding:6px;margin-bottom:6px;overflow:hidden}
+.calc div{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+.calc button,.dlg button{font:13px "Segoe UI",sans-serif;padding:9px 0;border:1px solid #707070;border-radius:3px;background:linear-gradient(#f6f6f6 45%,#dcdcdc 50%,#c9c9c9);cursor:default}
+.calc button:active,.dlg button:active{background:linear-gradient(#c4dff7,#92bfe6)}
+.exp{display:flex;flex:1;min-height:0}
+.nav{width:34%;max-width:170px;background:#eef3fa;border-right:1px solid #ccd;padding:6px;line-height:22px;overflow:auto}
+.nav u{display:block;text-decoration:none;padding:0 4px;border-radius:2px;cursor:default}
+.nav u:hover,.nav u.act{background:#dbeafc;font-weight:600}
+.exp-main{flex:1;display:flex;flex-direction:column;min-width:0}
+.exp-bar{display:flex;gap:4px;padding:4px 6px;background:#f5f9fd;border-bottom:1px solid #d5dfec;align-items:center}
+.exp-bar button{padding:2px 8px;font:11px "Segoe UI",sans-serif;border:1px solid #8fa8c5;border-radius:2px;background:#fff}
+.exp-bar input{flex:1;padding:3px 6px;font:11px "Segoe UI",sans-serif;border:1px solid #8fa8c5;border-radius:2px}
+.files{flex:1;padding:8px;display:flex;flex-wrap:wrap;align-content:flex-start;gap:6px;overflow:auto}
+.files div{width:78px;text-align:center;padding:4px;border:1px solid transparent;border-radius:3px;word-break:break-word}
+.files div:hover{background:#e5f3ff;border-color:#7fb9e8}
+.files b{display:block;font-size:30px;font-weight:400}
+.exp-status{padding:3px 8px;font-size:11px;background:#eef3fa;border-top:1px solid #ccd;display:flex;justify-content:space-between;gap:8px}
+.pal{display:flex;gap:3px;padding:4px;background:#e9eef5;border-bottom:1px solid #bbc;align-items:center}
+.pal i{width:20px;height:20px;border:1px solid #333;border-radius:2px}
+canvas{flex:1;width:100%;min-height:0;touch-action:none;background:#fff}
+.dlg{padding:16px;text-align:center;background:#f0f0f0;height:100%}
+#tray{position:absolute;left:0;right:0;bottom:0;height:40px;display:flex;align-items:center;background:linear-gradient(rgba(150,205,245,.78),rgba(40,95,160,.9) 48%,rgba(15,50,100,.95) 52%,rgba(60,125,190,.9));backdrop-filter:blur(10px);border-top:1px solid rgba(255,255,255,.65);box-shadow:0 -1px 0 rgba(0,0,0,.4);z-index:9999}
+#orb{width:46px;height:46px;margin:0 6px 0 4px;border-radius:50%;margin-top:-6px;border:1px solid #0a2a50;background:radial-gradient(circle at 50% 25%,#bfe6ff,#3d9be0 45%,#0e5fb3 75%,#0a3f7e);box-shadow:0 0 8px #6cf,0 0 0 2px rgba(255,255,255,.25) inset;display:grid;place-items:center;font-size:22px;color:#fff;flex:none}
+#orb:hover{filter:brightness(1.2)}
+#tasks{flex:1;display:flex;gap:3px;overflow:hidden;padding:0 3px}
+.tk{width:140px;max-width:30%;height:32px;line-height:30px;padding:0 8px;color:#fff;text-shadow:0 0 3px #000;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:1px solid rgba(0,0,0,.55);border-radius:3px;background:linear-gradient(rgba(255,255,255,.3),rgba(255,255,255,.08) 50%,rgba(0,0,0,.1) 52%,rgba(255,255,255,.12));box-shadow:0 0 0 1px rgba(255,255,255,.3) inset}
+.tk.on{background:linear-gradient(rgba(255,255,255,.5),rgba(180,220,255,.3) 50%,rgba(120,180,240,.3) 52%,rgba(200,230,255,.4))}
+#clock{color:#fff;text-align:center;padding:0 12px;font-size:12px;line-height:14px;text-shadow:0 0 3px #000;border-left:1px solid rgba(255,255,255,.25);height:100%;display:flex;flex-direction:column;justify-content:center}
+#start{position:absolute;left:3px;bottom:40px;width:min(380px,calc(100% - 6px));display:none;z-index:9998;background:rgba(125,185,235,.85);backdrop-filter:blur(12px);border:1px solid #14345a;border-radius:8px 8px 0 0;box-shadow:0 0 0 1px rgba(255,255,255,.6) inset,0 6px 20px rgba(0,0,0,.6);padding:5px}
+#start.open{display:block}
+.sm{display:flex}
+.sl{flex:1.3;background:#fff;border:1px solid #8aa;border-radius:4px;padding:4px}
+.sr{flex:1;padding:6px 8px;color:#fff;text-shadow:0 0 3px #036}
+.sl div,.sr div{padding:6px 6px;border-radius:3px;border:1px solid transparent;color:#222}
+.sr div{color:#fff;text-shadow:0 0 3px #036}
+.sl div:hover{background:linear-gradient(#e9f4fd,#c4e0f7);border-color:#8fc4ee}
+.sr div:hover{background:rgba(255,255,255,.25);border-color:rgba(255,255,255,.5)}
+.sd{display:flex;gap:6px;margin-top:6px;padding:0 4px}
+.sd div{padding:6px 14px;color:#fff;text-shadow:0 0 3px #000;border:1px solid #14345a;border-radius:3px;background:linear-gradient(#5f8fc4,#244f86 50%,#173c70 52%,#2c5d98)}
+.cm{position:absolute;z-index:99990;min-width:200px;background:#f2f2f2;border:1px solid #979797;box-shadow:2px 2px 4px rgba(0,0,0,.45);padding:2px;display:none;color:#000}
+.cm.open{display:block}
+.cm div{padding:5px 30px 5px 28px;border:1px solid transparent;position:relative;white-space:nowrap}
+.cm div:hover{background:linear-gradient(#f8fbfe,#d6e8f9);border-color:#a8d2fd;border-radius:2px}
+.cm hr{border:0;border-top:1px solid #d6d6d6;margin:2px 0 2px 26px}
+.cm .sub{display:none;position:absolute;left:100%;top:-3px;background:#f2f2f2;border:1px solid #979797;box-shadow:2px 2px 4px rgba(0,0,0,.45);padding:2px}
+.cm div:hover>.sub,.cm .sub.show{display:block}
+.wp{flex:1;display:flex;flex-wrap:wrap;align-content:flex-start;gap:8px;padding:10px;background:#fff;overflow:auto}
+.wp i{width:90px;height:56px;border:2px solid #fff;outline:1px solid #888}
+.wp i:hover{outline-color:#2a7fd8}
+.set{padding:12px;line-height:36px;background:#f0f0f0;height:100%}
+.set select{font:12px "Segoe UI",sans-serif;padding:3px;width:55%;float:right}
+.set button{padding:5px 18px;float:right;margin-top:8px}
+.ic span[contenteditable=true]{-webkit-user-select:text;user-select:text;background:#fff;color:#000;text-shadow:none;outline:1px solid #39f;display:block}
+.fade{animation:fl .3s}@keyframes fl{50%{opacity:.15}}
+#boot{position:absolute;inset:0;z-index:99999;background:radial-gradient(circle at 50% 35%,#133b6d,#030b18 82%);color:#fff;display:grid;place-items:center;text-align:center;padding:24px}
+#boot.shutdown{background:#000;font-size:16px}
+.boot-card{display:flex;flex-direction:column;align-items:center;gap:10px;width:min(340px,90vw)}
+.boot-title{font-size:20px;font-weight:600;letter-spacing:.4px}
+.boot-label{font-size:13px;color:#d6ebff;display:flex;align-items:center;gap:6px}
+.boot-dot{width:8px;height:8px;border-radius:50%;background:#63c7ff;box-shadow:0 0 8px #63c7ff;animation:pulse 1.1s ease-in-out infinite alternate}
+@keyframes pulse{from{opacity:.35;transform:scale(.85)}to{opacity:1;transform:scale(1.15)}}
+.boot-bar-wrap{position:relative;width:100%;height:14px;border:1px solid rgba(255,255,255,.55);border-radius:3px;background:rgba(0,0,0,.45);overflow:hidden}
+#bootBar{position:relative;width:8%;height:100%;background:linear-gradient(180deg,#8ee0ff,#2684e8 52%,#1355ad);transition:width .25s ease}
+#bootBar:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),transparent);background-size:160px 100%;animation:sweep 1.3s linear infinite}
+@keyframes sweep{0%{transform:translateX(-100%)}100%{transform:translateX(220%)}}
+.boot-meta{width:100%;display:flex;justify-content:space-between;font-size:11px;color:#cfe6ff}
+#bootDetail{width:100%;font-size:11px;color:#9cc9f2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#bootErr{font-size:11px;color:#ffd1a6;min-height:14px}
+#bootContinue{display:none;padding:6px 14px;border:1px solid #8fc4ee;border-radius:3px;background:linear-gradient(#5f8fc4,#244f86);color:#fff;font:12px "Segoe UI",sans-serif}
+</style>
 </head>
-<body>
-  <div id="bootOverlay">
-    <div style="font-size:22px;font-weight:700;letter-spacing:0.5px;">7lite OS</div>
-    <div id="bootLabel" style="font-size:13px;color:#cfe6ff;">Initializing Windows 7 Shell...</div>
-    <div class="progress-wrap"><div id="progressBar"></div></div>
-    <div id="bootError"></div>
-    <button id="continueBtn" class="nav-btn" style="display:none;" onclick="dismissBootOverlay()">Continue to Desktop</button>
+<body class="shell-locked">
+<div id="desk">
+ <div id="icons"></div>
+ <div id="wins"></div>
+ <div id="start"></div><div class="cm" id="cm"></div>
+ <div id="tray"><div id="orb">&#10070;</div><div id="tasks"></div><div id="clock"></div></div>
+ <div id="boot">
+  <div class="boot-card" id="bootCard">
+   <div class="boot-title">7lite OS • Windows 7 Shell</div>
+   <div class="boot-label"><span class="boot-dot"></span><span id="bootLabel">Loading Windows 7 Shell...</span></div>
+   <div class="boot-bar-wrap"><div id="bootBar"></div></div>
+   <div class="boot-meta"><span id="bootPhase">Phase: Shell</span><span id="bootPct">0%</span></div>
+   <div id="bootDetail">Preparing interface &amp; bridge...</div>
+   <div id="bootErr"></div>
+   <button id="bootContinue" onclick="forceUnlockShell()">Continue to Desktop</button>
   </div>
+ </div>
+</div>
+<script>
+const $=s=>document.querySelector(s);
+const BRIDGE=window.Lite7Bridge||null;
+const VFS={
+ "C:":[{name:"Program Files",type:"dir",path:"C:/Program Files"},{name:"Users",type:"dir",path:"C:/Users"},{name:"Windows",type:"dir",path:"C:/Windows"}],
+ "D:":[{name:"Download",type:"dir",path:"D:/Download"}]
+};
+const APPS={
+ pc:{t:"Computer",i:"🖥️",w:540,h:360,f:exp,init:initExp},
+ note:{t:"Untitled - Notepad",n:"Notepad",i:"📝",w:420,h:300,f:()=>'<div class="menu"><span>File</span><span>Edit</span><span>Format</span><span>View</span><span>Help</span></div><textarea spellcheck="false"></textarea>',init:initNote},
+ calc:{t:"Calculator",i:"🧮",w:250,h:340,f:calc},
+ paint:{t:"untitled - Paint",n:"Paint",i:"🎨",w:480,h:360,f:paint},
+ about:{t:"Windows 7 Home Premium",n:"About",i:"🛡️",w:340,h:200,f:()=>'<div class="dlg"><h3 style="margin:4px 0">Windows 7</h3>Home Premium<br>7lite OS shell edition.<br><br><button onclick="this.closest(\'.win\').querySelector(\'.x\').click()" style="width:80px">OK</button></div>'}
+};
+let z=10,n=0,shellReady=false,shutdownMode=false,lastPct=0;
+const wins={},bootStart=Date.now();
+let savedNote="";
 
-  <div id="desktop">
-    <div class="icons">
-      <button class="icon-btn selected" onclick="openComputer('C:')">
-        <div class="icon-glyph">PC</div>
-        <div class="icon-label">Computer</div>
-      </button>
-      <button class="icon-btn" onclick="openApp('notepad')">
-        <div class="icon-glyph">TXT</div>
-        <div class="icon-label">Notepad</div>
-      </button>
-      <button class="icon-btn" onclick="openApp('calc')">
-        <div class="icon-glyph">123</div>
-        <div class="icon-label">Calculator</div>
-      </button>
-      <button class="icon-btn" onclick="openComputer('D:')">
-        <div class="icon-glyph">D:</div>
-        <div class="icon-label">Wine Drive</div>
-      </button>
-    </div>
+function normPath(p){
+ const s=(p||"C:").trim().replace(/\\/g,"/");
+ if(/^[a-zA-Z]:$/.test(s))return s.toUpperCase();
+ if(/^[a-zA-Z]:\/$/.test(s))return s.slice(0,2).toUpperCase();
+ return s;
+}
 
-    <section id="computerWin" class="window">
-      <div class="titlebar">
-        <span>Computer</span>
-        <div class="win-controls">
-          <button class="win-btn close" onclick="closeWindow('computerWin')">X</button>
-        </div>
-      </div>
-      <div class="toolbar">
-        <button class="nav-btn" onclick="goUp()">Up</button>
-        <input id="pathInput" class="path-input" value="C:" onkeydown="if(event.key==='Enter') navigateTo(this.value)" />
-        <button class="nav-btn" onclick="navigateTo(document.getElementById('pathInput').value)">Go</button>
-      </div>
-      <div class="explorer-body">
-        <aside class="sidebar">
-          <div class="side-section">Favorites</div>
-          <button class="side-item" data-path="Desktop" onclick="navigateTo('Desktop')">Desktop</button>
-          <button class="side-item" data-path="Downloads" onclick="navigateTo('Downloads')">Downloads</button>
-          <div class="side-section">Libraries</div>
-          <button class="side-item" data-path="Documents" onclick="navigateTo('Documents')">Documents</button>
-          <button class="side-item" data-path="Pictures" onclick="navigateTo('Pictures')">Pictures</button>
-          <div class="side-section">Computer</div>
-          <button class="side-item active" data-path="C:" onclick="navigateTo('C:')">Local Disk (C:)</button>
-          <button class="side-item" data-path="D:" onclick="navigateTo('D:')">DVD / Wine Drive (D:)</button>
-        </aside>
-        <div id="filePane" class="file-pane"></div>
-      </div>
-      <div class="status-bar">
-        <span id="explorerStatus">Ready</span>
-        <span id="bridgeStatus">Bridge: checking...</span>
-      </div>
-    </section>
+function listEntries(path){
+ const norm=normPath(path);
+ if(BRIDGE&&typeof BRIDGE.listDir==="function"){
+  try{
+   const raw=BRIDGE.listDir(norm);
+   if(typeof raw==="string"){
+    const parsed=JSON.parse(raw);
+    return Array.isArray(parsed)?parsed:[];
+   }
+  }catch(e){
+   return [];
+  }
+ }
+ return VFS[norm]||[];
+}
 
-    <section id="notepadWin" class="window">
-      <div class="titlebar">
-        <span>Notepad</span>
-        <div class="win-controls">
-          <button class="win-btn close" onclick="closeWindow('notepadWin')">X</button>
-        </div>
-      </div>
-      <div class="app-surface">
-        <textarea id="notepadArea" placeholder="Type notes here..."></textarea>
-      </div>
-    </section>
+function setBootProgress(pct,label,detail,phase){
+ if(shutdownMode)return;
+ if(typeof pct==="number"&&!Number.isNaN(pct)){
+  lastPct=Math.max(lastPct,Math.max(0,Math.min(100,Math.round(pct))));
+ }
+ $("#bootBar").style.width=lastPct+"%";
+ $("#bootPct").textContent=lastPct+"%";
+ if(label)$("#bootLabel").textContent=label;
+ if(detail)$("#bootDetail").textContent=detail;
+ if(phase)$("#bootPhase").textContent="Phase: "+phase;
+}
 
-    <section id="calcWin" class="window">
-      <div class="titlebar">
-        <span>Calculator</span>
-        <div class="win-controls">
-          <button class="win-btn close" onclick="closeWindow('calcWin')">X</button>
-        </div>
-      </div>
-      <div class="app-surface">
-        <input id="calcExpr" class="path-input" value="128 * 3" />
-        <div style="display:flex;gap:8px;align-items:center;">
-          <button class="nav-btn" onclick="calcRun()">Calculate</button>
-          <span id="calcOut" style="font-weight:700;">384</span>
-        </div>
-      </div>
-    </section>
-  </div>
+function unlockShell(){
+ if(shutdownMode)return;
+ shellReady=true;
+ setBootProgress(100,"Windows 7 Shell Ready","Container connected","Ready");
+ document.body.classList.remove("shell-locked");
+ $("#boot").style.display="none";
+}
 
-  <footer id="taskbar">
-    <button id="startBtn" title="Start" onclick="openComputer('C:')">7</button>
-    <button class="task-pill" onclick="openComputer('C:')">Computer</button>
-    <div id="runtimePill" class="task-status">7lite OS • Turnip + DXVK</div>
-    <div class="clock-box">
-      <div id="clockTime">--:--</div>
-      <div id="clockDate">--/--/----</div>
-    </div>
-  </footer>
+function forceUnlockShell(){
+ shutdownMode=false;
+ $("#boot").classList.remove("shutdown");
+ $("#bootCard").style.display="flex";
+ unlockShell();
+}
 
-  <script>
-    const BRIDGE = window.Lite7Bridge || null;
-    const VFS = {
-      "C:": [
-        { name: "Program Files", type: "dir", path: "C:/Program Files" },
-        { name: "Users", type: "dir", path: "C:/Users" },
-        { name: "Windows", type: "dir", path: "C:/Windows" }
-      ],
-      "D:": [
-        { name: "Download", type: "dir", path: "D:/Download" }
-      ]
-    };
+window.onAssetDownloadProgress=function(pct,label,detail,phase){
+ setBootProgress(pct,label,detail,phase||"Provisioning");
+};
+window.onAssetDownloadError=function(msg){
+ if(shutdownMode)return;
+ $("#bootErr").textContent=msg||"Asset download warning";
+ $("#bootContinue").style.display="inline-block";
+ setBootProgress(lastPct,"Attention required",msg||"Check release assets","Error");
+};
+window.onContainerReady=function(info){
+ let parsed=info;
+ if(typeof info==="string"){try{parsed=JSON.parse(info)}catch{parsed={}}}
+ if(parsed&&parsed.driver){
+  const sel=document.querySelector(".set select:nth-of-type(3)");
+  if(sel)sel.value=parsed.driver;
+ }
+ unlockShell();
+ document.querySelectorAll(".win").forEach(w=>{
+  if(w.dataset.app==="pc"&&w.dataset.expPath)renderExp(w,w.dataset.expPath);
+ });
+};
 
-    let currentPath = "C:";
-    let historyStack = ["C:"];
+setInterval(()=>{
+ if(shellReady||shutdownMode)return;
+ const s=Math.floor((Date.now()-bootStart)/1000);
+ const det=$("#bootDetail");
+ if(det){
+  det.textContent=det.textContent.includes("Elapsed:")
+   ?det.textContent.replace(/Elapsed:\s*\d+s/,"Elapsed: "+s+"s")
+   :det.textContent+" • Elapsed: "+s+"s";
+ }
+},1000);
 
-    function normalizePath(p) {
-      const s = (p || "C:").trim().replace(/\\/g, "/");
-      if (/^[a-zA-Z]:$/.test(s)) return s.toUpperCase();
-      if (/^[a-zA-Z]:\/$/.test(s)) return s.slice(0, 2).toUpperCase();
-      return s;
-    }
+setTimeout(()=>{if(!shellReady&&!shutdownMode)$("#bootContinue").style.display="inline-block"},4000);
 
-    function listEntries(path) {
-      const norm = normalizePath(path);
-      if (BRIDGE && typeof BRIDGE.listDir === "function") {
-        try {
-          const raw = BRIDGE.listDir(norm);
-          if (typeof raw === "string") {
-            const parsed = JSON.parse(raw);
-            return Array.isArray(parsed) ? parsed : [];
-          }
-        } catch (err) {
-          document.getElementById("explorerStatus").textContent = "Bridge listDir error: " + err.message;
-          return [];
-        }
-      }
-      return VFS[norm] || [];
-    }
-
-    function setSidebarActive(path) {
-      const norm = normalizePath(path);
-      document.querySelectorAll(".side-item").forEach((btn) => {
-        const target = normalizePath(btn.dataset.path || "");
-        const active = norm === target || (target === "C:" && norm.startsWith("C:/")) || (target === "D:" && norm.startsWith("D:/"));
-        btn.classList.toggle("active", active);
-      });
-    }
-
-    function renderDirectory(path) {
-      currentPath = normalizePath(path);
-      document.getElementById("pathInput").value = currentPath;
-      setSidebarActive(currentPath);
-
-      const pane = document.getElementById("filePane");
-      pane.innerHTML = "";
-
-      const entries = listEntries(currentPath);
-      if (!entries.length) {
-        const empty = document.createElement("div");
-        empty.className = "empty-state";
-        empty.textContent = "This folder is empty.";
-        pane.appendChild(empty);
-        document.getElementById("explorerStatus").textContent = "0 items in " + currentPath;
-        return;
-      }
-
-      entries.forEach((entry) => {
-        const card = document.createElement("div");
-        card.className = "entry";
-
-        const badge = document.createElement("div");
-        badge.className = "entry-badge";
-        badge.textContent = (entry.type || "file").toUpperCase();
-
-        const name = document.createElement("div");
-        name.textContent = entry.name || "(unnamed)";
-
-        card.appendChild(badge);
-        card.appendChild(name);
-
-        card.onclick = () => {
-          const nextPath = entry.path || (currentPath + "/" + entry.name);
-          if (entry.type === "dir") {
-            historyStack.push(currentPath);
-            renderDirectory(nextPath);
-          } else if (entry.type === "exe" && BRIDGE && typeof BRIDGE.launchExe === "function") {
-            const res = BRIDGE.launchExe(nextPath);
-            document.getElementById("explorerStatus").textContent = "Launch: " + res;
-          } else {
-            document.getElementById("explorerStatus").textContent = "Selected: " + nextPath;
-          }
-        };
-
-        pane.appendChild(card);
-      });
-
-      document.getElementById("explorerStatus").textContent = entries.length + " items in " + currentPath;
-    }
-
-    function navigateTo(path) {
-      if (!path) return;
-      historyStack.push(currentPath);
-      renderDirectory(path);
-    }
-
-    function goUp() {
-      const norm = normalizePath(currentPath);
-      if (norm === "C:" || norm === "D:") return;
-      if (norm.includes("/")) {
-        const parent = norm.slice(0, norm.lastIndexOf("/"));
-        renderDirectory(parent || "C:");
-      } else if (historyStack.length > 1) {
-        historyStack.pop();
-        renderDirectory(historyStack.pop() || "C:");
-      } else {
-        renderDirectory("C:");
-      }
-    }
-
-    function openComputer(startPath) {
-      closeAllApps();
-      document.getElementById("computerWin").classList.add("open");
-      renderDirectory(startPath || currentPath || "C:");
-    }
-
-    function openApp(app) {
-      closeAllApps();
-      if (app === "notepad") document.getElementById("notepadWin").classList.add("open");
-      if (app === "calc") document.getElementById("calcWin").classList.add("open");
-    }
-
-    function closeAllApps() {
-      ["computerWin", "notepadWin", "calcWin"].forEach((id) => {
-        document.getElementById(id).classList.remove("open");
-      });
-    }
-
-    function closeWindow(id) {
-      document.getElementById(id).classList.remove("open");
-    }
-
-    function calcRun() {
-      const expr = document.getElementById("calcExpr").value;
-      try {
-        const val = Function('"use strict"; return (' + expr + ')')();
-        document.getElementById("calcOut").textContent = String(val);
-      } catch {
-        document.getElementById("calcOut").textContent = "Error";
-      }
-    }
-
-    function dismissBootOverlay() {
-      document.getElementById("bootOverlay").classList.add("hidden");
-    }
-
-    window.onAssetDownloadProgress = function (pct, label) {
-      const bar = document.getElementById("progressBar");
-      const lbl = document.getElementById("bootLabel");
-      if (bar && typeof pct === "number") {
-        bar.style.width = Math.max(0, Math.min(100, pct)) + "%";
-      }
-      if (lbl && label) {
-        lbl.textContent = label;
-      }
-    };
-
-    window.onAssetDownloadError = function (msgText) {
-      const err = document.getElementById("bootError");
-      const btn = document.getElementById("continueBtn");
-      if (err) err.textContent = msgText || "Asset download error";
-      if (btn) btn.style.display = "inline-block";
-    };
-
-    window.onContainerReady = function (info) {
-      let parsed = info;
-      if (typeof info === "string") {
-        try { parsed = JSON.parse(info); } catch { parsed = {}; }
-      }
-      const id = (parsed && parsed.containerId) || "7lite OS";
-      const driver = (parsed && parsed.driver) || "Turnip + DXVK";
-      document.getElementById("runtimePill").textContent = id + " • " + driver;
-      dismissBootOverlay();
-      if (document.getElementById("computerWin").classList.contains("open")) {
-        renderDirectory(currentPath);
-      }
-    };
-
-    function updateClock() {
-      const now = new Date();
-      document.getElementById("clockTime").textContent =
-        now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      document.getElementById("clockDate").textContent =
-        now.toLocaleDateString([], { month: "2-digit", day: "2-digit", year: "numeric" });
-    }
-
-    document.getElementById("bridgeStatus").textContent =
-      BRIDGE && typeof BRIDGE.listDir === "function" ? "Bridge: connected" : "Bridge: fallback VFS";
-
-    if (BRIDGE && typeof BRIDGE.loadConfig === "function") {
-      try {
-        const cfg = BRIDGE.loadConfig();
-        if (cfg) {
-          const obj = JSON.parse(cfg);
-          if (obj && obj.note) document.getElementById("notepadArea").value = obj.note;
-        }
-      } catch {}
-    }
-
-    updateClock();
-    setInterval(updateClock, 15000);
-    setTimeout(() => {
-      if (!document.getElementById("bootOverlay").classList.contains("hidden")) {
-        document.getElementById("continueBtn").style.display = "inline-block";
-      }
-    }, 3500);
-  </script>
+function mkIcons(){["pc","note","calc","paint"].forEach(k=>{const a=APPS[k],d=document.createElement("div");d.className="ic";d.innerHTML=`<b>${a.i}</b>${a.n||a.t}`;d.onclick=()=>{document.querySelectorAll(".ic").forEach(e=>e.classList.remove("sel"));d.classList.add("sel")};d.ondblclick=()=>open(k);d.addEventListener("pointerup",e=>{if(e.pointerType==="touch")open(k)});$("#icons").append(d)})}
+function open(k,startPath){
+ if(!shellReady&&!shutdownMode)return;
+ const a=APPS[k],id="w"+(++n),w=document.createElement("div"),small=innerWidth<700;
+ w.className="win"+(small?" max":"");w.id=id;w.dataset.app=k;
+ const W=Math.min(a.w,innerWidth-10),H=Math.min(a.h,innerHeight-60);
+ w.style.cssText=`left:${60+(n%6)*26}px;top:${30+(n%6)*26}px;width:${W}px;height:${H}px`;
+ w.innerHTML=`<div class="tb"><span>${a.i} ${a.t}</span><div class="wb"><i>&#8211;</i><i class="m">&#9633;</i><i class="x">&#10005;</i></div></div><div class="body">${a.f()}</div>`;
+ $("#wins").append(w);
+ const t=document.createElement("div");t.className="tk";t.textContent=a.i+" "+(a.n||a.t);$("#tasks").append(t);
+ wins[id]={w,t};
+ const focus=()=>{w.style.zIndex=++z;Object.values(wins).forEach(o=>{o.w.classList.add("off");o.t.classList.remove("on")});w.classList.remove("off","min");t.classList.add("on")};
+ w.addEventListener("pointerdown",focus);focus();
+ t.onclick=()=>{if(w.classList.contains("min")||w.classList.contains("off"))focus();else{w.classList.add("min");t.classList.remove("on")}};
+ w.querySelector(".x").onclick=()=>{w.remove();t.remove();delete wins[id]};
+ w.querySelector("i").onclick=e=>{e.stopPropagation();w.classList.add("min");t.classList.remove("on")};
+ const mx=()=>w.classList.toggle("max");
+ w.querySelector(".m").onclick=mx;
+ const tb=w.querySelector(".tb");tb.ondblclick=mx;
+ tb.onpointerdown=e=>{if(e.target.closest(".wb")||w.classList.contains("max"))return;tb.setPointerCapture(e.pointerId);const dx=e.clientX-w.offsetLeft,dy=e.clientY-w.offsetTop;
+  tb.onpointermove=m=>{w.style.left=Math.max(-W+60,Math.min(innerWidth-60,m.clientX-dx))+"px";w.style.top=Math.max(0,Math.min(innerHeight-80,m.clientY-dy))+"px"};
+  tb.onpointerup=()=>{tb.onpointermove=null}};
+ if(k==="calc")initCalc(w);if(k==="paint")initPaint(w);if(a.init)a.init(w,startPath);
+ $("#start").classList.remove("open");
+}
+function exp(){
+ return `<div class="menu"><span>Organize</span><span>System properties</span><span>Uninstall</span></div>
+ <div class="exp-bar"><button class="up">Up</button><input class="addr" value="C:"><button class="go">Go</button></div>
+ <div class="exp">
+  <div class="nav"><b>Favorites</b><u data-p="Desktop">Desktop</u><u data-p="Downloads">Downloads</u><u data-p="Recent Places">Recent Places</u><br><b>Libraries</b><u data-p="Documents">Documents</u><u data-p="Music">Music</u><u data-p="Pictures">Pictures</u><u data-p="Videos">Videos</u><br><b>Computer</b><u data-p="C:">Local Disk (C:)</u><u data-p="D:">DVD RW Drive (D:)</u></div>
+  <div class="exp-main"><div class="files"></div><div class="exp-status"><span class="cnt">0 items</span><span class="br">${BRIDGE&&typeof BRIDGE.listDir==="function"?"Bridge: connected":"Bridge: fallback VFS"}</span></div></div>
+ </div>`;
+}
+function renderExp(w,path){
+ const p=normPath(path||"C:");
+ w.dataset.expPath=p;
+ const addr=w.querySelector(".addr");if(addr)addr.value=p;
+ w.querySelectorAll(".nav u").forEach(u=>u.classList.toggle("act",normPath(u.dataset.p)===p));
+ const list=w.querySelector(".files");list.innerHTML="";
+ const entries=listEntries(p);
+ if(!entries.length){
+  list.innerHTML='<div style="width:auto;text-align:left;color:#4f647d">This folder is empty.</div>';
+ }else{
+  entries.forEach(e=>{
+   const d=document.createElement("div");
+   const icon=e.type==="dir"?"📁":(e.type==="exe"?"⚙️":"📄");
+   d.innerHTML=`<b>${icon}</b>${e.name||"(unnamed)"}`;
+   d.onclick=()=>{
+    const next=e.path||(p+"/"+e.name);
+    if(e.type==="dir")renderExp(w,next);
+    else if(e.type==="exe"&&BRIDGE&&typeof BRIDGE.launchExe==="function"){
+     const res=BRIDGE.launchExe(next);
+     w.querySelector(".cnt").textContent="Launch: "+res;
+    }else w.querySelector(".cnt").textContent="Selected: "+e.name;
+   };
+   list.append(d);
+  });
+ }
+ w.querySelector(".cnt").textContent=entries.length+" items in "+p;
+}
+function initExp(w,startPath){
+ w.querySelectorAll(".nav u").forEach(u=>u.onclick=()=>renderExp(w,u.dataset.p));
+ const addr=w.querySelector(".addr");
+ const go=()=>renderExp(w,addr.value);
+ w.querySelector(".go").onclick=go;
+ addr.onkeydown=e=>{if(e.key==="Enter")go()};
+ w.querySelector(".up").onclick=()=>{
+  const cur=normPath(w.dataset.expPath||"C:");
+  if(cur==="C:"||cur==="D:")return;
+  const idx=cur.lastIndexOf("/");
+  renderExp(w,idx>2?cur.slice(0,idx):cur.slice(0,2));
+ };
+ renderExp(w,startPath||"C:");
+}
+function initNote(w){
+ const ta=w.querySelector("textarea");
+ if(savedNote)ta.value=savedNote;
+ ta.oninput=()=>{
+  savedNote=ta.value;
+  if(BRIDGE&&typeof BRIDGE.saveConfig==="function"){
+   try{BRIDGE.saveConfig(JSON.stringify({note:savedNote}))}catch{}
+  }
+ };
+}
+function calc(){const k="C ← ÷ × 7 8 9 − 4 5 6 + 1 2 3 = 0 . ( )".split(" ");return `<div class="calc"><output>0</output><div>${k.map(x=>`<button>${x}</button>`).join("")}</div></div>`}
+function initCalc(w){const o=w.querySelector("output");let s="";w.querySelectorAll("button").forEach(b=>b.onclick=()=>{const v=b.textContent;
+ if(v==="C")s="";else if(v==="←")s=s.slice(0,-1);else if(v==="="){try{if(/^[\d+\-*/.() ]+$/.test(s))s=String(+(Function('"use strict";return ('+s+')')()).toFixed(10))}catch(e){s="Error"}}
+ else s+=({"÷":"/","×":"*","−":"-"})[v]||v;o.textContent=s||"0"})}
+function paint(){const c=["#000","#fff","#e22","#f80","#fd0","#2b3","#09f","#32c","#c3a","#850"];return `<div class="pal">${c.map(x=>`<i style="background:${x}" data-c="${x}"></i>`).join("")}<span style="margin-left:8px">Size</span><input type="range" min="1" max="30" value="4"></div><canvas></canvas>`}
+function initPaint(w){const cv=w.querySelector("canvas"),x=cv.getContext("2d");let col="#000",d=false;
+ const fit=()=>{cv.width=cv.clientWidth;cv.height=cv.clientHeight;x.fillStyle="#fff";x.fillRect(0,0,cv.width,cv.height)};setTimeout(fit,0);
+ w.querySelectorAll("i[data-c]").forEach(i=>i.onclick=()=>col=i.dataset.c);const sz=w.querySelector("input");
+ const p=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+ cv.onpointerdown=e=>{d=true;cv.setPointerCapture(e.pointerId);x.beginPath();x.moveTo(...p(e))};
+ cv.onpointermove=e=>{if(!d)return;x.lineWidth=sz.value;x.lineCap="round";x.strokeStyle=col;x.lineTo(...p(e));x.stroke()};
+ cv.onpointerup=()=>d=false}
+const S=[["pc","Computer"],["note","Notepad"],["calc","Calculator"],["paint","Paint"],["about","About Windows"]];
+$("#start").innerHTML=`<div class="sm"><div class="sl">${S.map(s=>`<div data-k="${s[0]}">${APPS[s[0]].i} ${s[1]}</div>`).join("")}</div><div class="sr"><div data-k="pc" data-p="Documents">Documents</div><div data-k="pc" data-p="Pictures">Pictures</div><div data-k="pc" data-p="Music">Music</div><div data-k="pc" data-p="C:">Computer</div></div></div><div class="sd"><div id="off">Shut down &#9656;</div></div>`;
+$("#start").onclick=e=>{const k=e.target.closest("[data-k]");if(k)open(k.dataset.k,k.dataset.p)};
+$("#off").onclick=()=>{shutdownMode=true;shellReady=false;document.body.classList.add("shell-locked");$("#start").classList.remove("open");$("#bootCard").style.display="none";$("#boot").classList.add("shutdown");$("#boot").style.display="grid";$("#boot").innerHTML='<div>Windows is shutting down...<br><small>Tap anywhere to start again</small></div>'};
+$("#boot").onclick=()=>{if(shutdownMode){location.reload()}};
+$("#orb").onclick=e=>{if(!shellReady)return;e.stopPropagation();$("#start").classList.toggle("open")};
+$("#desk").addEventListener("pointerdown",e=>{if(!e.target.closest("#start,#orb"))$("#start").classList.remove("open")});
+function tick(){const d=new Date();$("#clock").innerHTML=d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+"<br>"+d.toLocaleDateString([],{month:"numeric",day:"numeric",year:"numeric"})}
+const WP=["radial-gradient(ellipse at 70% 30%,#7fd0ff,#2a8fd8 28%,#0e4f9c 60%,#06224d)","linear-gradient(135deg,#1d2b64,#f8cdda)","linear-gradient(160deg,#134e5e,#71b280)","linear-gradient(135deg,#000,#434343)","linear-gradient(135deg,#ff9a3c,#6a1b9a)","linear-gradient(135deg,#0f2027,#2c5364)"];
+const setWp=v=>{$("#desk").style.background=v};
+APPS.person={t:"Personalization",n:"Personalization",i:"🖼️",w:420,h:300,f:()=>'<div class="wp"></div><div style="padding:6px 10px;background:#f0f0f0"><button class="br" style="padding:4px 12px">Browse...</button><input type="file" accept="image/*" hidden></div>',init:w=>{const g=w.querySelector(".wp");WP.forEach(v=>{const i=document.createElement("i");i.style.background=v;i.onclick=()=>setWp(v);g.append(i)});const f=w.querySelector("input");w.querySelector(".br").onclick=()=>f.click();f.onchange=()=>{const r=new FileReader();r.onload=()=>setWp(`url(${r.result}) center/cover`);if(f.files[0])r.readAsDataURL(f.files[0])}}};
+APPS.gfx={t:"Screen Resolution",n:"Graphics",i:"⚙️",w:400,h:270,f:()=>'<div class="set">Resolution<select>'+["Fit screen","1920x1080","1280x720","1024x768","800x600"].map(x=>`<option>${x}</option>`).join("")+'</select><br>Box64 preset<select><option>Performance</option><option>Intermediate</option><option>Stable</option></select><br>Graphics driver<select><option>Turnip + DXVK</option><option>VirGL</option><option>Zink</option></select><br><button class="ap">Apply</button></div>',init:w=>{const sels=w.querySelectorAll("select");const resSel=sels[0],drvSel=sels[2];w.querySelector(".ap").onclick=()=>{const d=$("#desk"),v=resSel.value;d.style.maxWidth=d.style.maxHeight="100%";if(v==="Fit screen")d.style.width=d.style.height="";else{const[a,b]=v.split("x");d.style.width=a+"px";d.style.height=b+"px"}if(BRIDGE&&typeof BRIDGE.applyDisplayConfig==="function"){try{BRIDGE.applyDisplayConfig(JSON.stringify({resolution:v,driver:drvSel.value}))}catch{}}}}};
+function newF(kind){const t=kind==="txt",d=document.createElement("div");d.className="ic";d.innerHTML=`<b>${t?"📄":"📁"}</b><span contenteditable="true" spellcheck="false">${t?"New Text Document.txt":"New folder"}</span>`;$("#icons").append(d);const s=d.querySelector("span");
+ const done=()=>{s.contentEditable="false"};s.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();done();s.blur()}};s.onblur=done;
+ d.ondblclick=()=>open(t?"note":"pc");d.addEventListener("pointerup",e=>{if(e.pointerType==="touch"&&s.contentEditable==="false")open(t?"note":"pc")});
+ s.focus();getSelection().selectAllChildren(s)}
+const cm=$("#cm"),hideCm=()=>cm.classList.remove("open");
+const CM=[["Refresh",()=>{const e=$("#icons");e.classList.add("fade");setTimeout(()=>e.classList.remove("fade"),320)}],"-",["New ▸",null,[["📁 Folder",()=>newF()],["📄 Text Document",()=>newF("txt")]]],"-",["Screen resolution",()=>open("gfx")],["Graphics properties",()=>open("gfx")],["Personalize",()=>open("person")]];
+CM.forEach(m=>{if(m==="-"){cm.append(document.createElement("hr"));return}const d=document.createElement("div");d.append(m[0]);if(m[2]){const s=document.createElement("div");s.className="sub";m[2].forEach(x=>{const e=document.createElement("div");e.textContent=x[0];e.onclick=ev=>{ev.stopPropagation();hideCm();x[1]()};s.append(e)});d.append(s);d.onclick=()=>s.classList.toggle("show")}else d.onclick=()=>{hideCm();m[1]()};cm.append(d)});
+function showCm(x,y){const r=$("#desk").getBoundingClientRect();cm.classList.add("open");cm.querySelectorAll(".sub").forEach(s=>s.classList.remove("show"));cm.style.left=Math.max(0,Math.min(x-r.left,r.width-cm.offsetWidth-4))+"px";cm.style.top=Math.max(0,Math.min(y-r.top,r.height-cm.offsetHeight-44))+"px"}
+const blank=e=>!e.target.closest(".win,#tray,#start,.cm,.ic");
+$("#desk").addEventListener("contextmenu",e=>{if(!blank(e))return;e.preventDefault();showCm(e.clientX,e.clientY)});
+let lp;$("#desk").addEventListener("pointerdown",e=>{if(e.pointerType=="touch"&&blank(e)){const x=e.clientX,y=e.clientY;lp=setTimeout(()=>showCm(x,y),500)}});
+["pointerup","pointermove","pointercancel"].forEach(t=>$("#desk").addEventListener(t,()=>clearTimeout(lp)));
+document.addEventListener("pointerdown",e=>{if(!e.target.closest(".cm"))hideCm()},true);
+if(BRIDGE&&typeof BRIDGE.loadConfig==="function"){
+ try{const cfg=BRIDGE.loadConfig();if(cfg){const o=JSON.parse(cfg);if(o&&typeof o.note==="string")savedNote=o.note;}}catch{}
+}
+tick();setInterval(tick,1000);mkIcons();
+setBootProgress(15,"Windows 7 Shell Loaded","Waiting for container / Wine prefix...","Shell");
+</script>
 </body>
 </html>
