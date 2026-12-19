@@ -6,6 +6,11 @@ on:
         description: "Release tag for APK and split assets (default: build-<run_number>)"
         required: false
         default: ""
+      update_latest_release:
+        description: "Also publish/update the floating 'latest' release for first-run downloads"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -70,7 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
-          SIZE_MB=$(( $(stat -c%s "$APK_SRC") / 1024 / 1024 ))
+          SIZE_MB=$(( $(stat -c\%s "$APK_SRC") / 1024 / 1024 ))
           echo "APK size: ${SIZE_MB} MB"
           unzip -lv "$APK_SRC" | sort -k1 -nr > /tmp/apk_files.txt || true
           head -15 /tmp/apk_files.txt
@@ -95,34 +100,34 @@ jobs:
           ls -lh 7lite-os.apk
 
           python3 - <<'PY'
-import hashlib, json, os, pathlib
+          import hashlib, json, os, pathlib
 
-tag = os.environ["TAG_NAME"]
-repo = os.environ["GITHUB_REPOSITORY"]
-base_url = f"https://github.com/{repo}/releases/download/{tag}"
-assets = []
+          tag = os.environ["TAG_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          assets = []
 
-dist_dir = pathlib.Path("dist_assets")
-if dist_dir.exists():
-    for p in sorted(dist_dir.iterdir()):
-        if not p.is_file():
-            continue
-        h = hashlib.sha256()
-        with p.open("rb") as f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                h.update(chunk)
-        digest = h.hexdigest()
-        pathlib.Path(f"{p.name}.sha256").write_text(f"{digest}  {p.name}\n")
-        assets.append({
-            "fileName": p.name,
-            "sizeBytes": p.stat().st_size,
-            "sha256": digest,
-            "downloadUrl": f"{base_url}/{p.name}",
-        })
+          dist_dir = pathlib.Path("dist_assets")
+          if dist_dir.exists():
+              for p in sorted(dist_dir.iterdir()):
+                  if not p.is_file():
+                      continue
+                  h = hashlib.sha256()
+                  with p.open("rb") as f:
+                      for chunk in iter(lambda: f.read(1 << 20), b""):
+                          h.update(chunk)
+                  digest = h.hexdigest()
+                  pathlib.Path(f"{p.name}.sha256").write_text(f"{digest}  {p.name}\n")
+                  assets.append({
+                      "fileName": p.name,
+                      "sizeBytes": p.stat().st_size,
+                      "sha256": digest,
+                      "downloadUrl": f"{base_url}/{p.name}",
+                  })
 
-manifest = {"version": tag, "assets": assets}
-pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-PY
+          manifest = {"version": tag, "assets": assets}
+          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
           ls -lh manifest.json
 
       - name: Upload build artifacts (backup)
@@ -136,7 +141,7 @@ PY
           retention-days: 7
           if-no-files-found: warn
 
-      - name: Create or update release and upload artifacts
+      - name: Create or update tagged release and upload artifacts
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -159,3 +164,25 @@ PY
               --title "7lite OS ${TAG_NAME}" \
               --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
           fi
+
+      - name: Publish or update floating latest release
+        if: inputs.update_latest_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          repo = os.environ["REPO"]
+          data = json.loads(pathlib.Path("manifest.json").read_text())
+          for a in data.get("assets", []):
+              name = a.get("fileName", "")
+              if name:
+                  a["downloadUrl"] = f"https://github.com/{repo}/releases/download/latest/{name}"
+          data["version"] = "latest"
+          pathlib.Path("manifest.json").write_text(json.dumps(data, indent=2) + "\n")
+          PY
+
+          
