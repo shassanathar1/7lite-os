@@ -20,6 +20,7 @@ jobs:
 
       - name: Fetch native sources
         run: |
+          set -euo pipefail
           rm -rf app/src/main/cpp/OpenXR-SDK app/src/main/cpp/sdl2
           git clone https://github.com/KhronosGroup/OpenXR-SDK.git app/src/main/cpp/OpenXR-SDK
           git -C app/src/main/cpp/OpenXR-SDK checkout 977f6675bc0057d5a54ed290cb5c71c699b1c0ab
@@ -27,8 +28,11 @@ jobs:
 
       - name: Stage heavy assets out of APK
         run: |
+          set -euo pipefail
           mkdir -p dist_assets app/src/main/assets/contents
-          find app/src/main/assets/contents -maxdepth 2 -type f \( -name "*.wcp" -o -name "*.tar*" -o -name "*.xz" -o -name "*.zst" -o -name "*.7z" \) -exec mv -t dist_assets/ {} +
+          find app/src/main/assets/contents -maxdepth 2 -type f \
+            \( -name "*.wcp" -o -name "*.tar*" -o -name "*.xz" -o -name "*.zst" -o -name "*.7z" \) \
+            -print0 | xargs -0 -r mv -t dist_assets/
           ls -lh dist_assets || true
 
       - uses: actions/setup-java@v5
@@ -49,12 +53,17 @@ jobs:
 
       - name: Build slim debug APK
         run: |
+          set -euo pipefail
           chmod +x gradlew
-          if ! ./gradlew --no-daemon assembleDebug; then
-            echo "Retrying assembleDebug after transient repository/429 failure..."
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon assembleDebug; then
+              exit 0
+            fi
+            echo "assembleDebug failed (attempt $attempt), retrying after 15s..."
             sleep 15
-            ./gradlew --no-daemon assembleDebug
-          fi
+          done
+          echo "assembleDebug failed after 3 attempts" >&2
+          exit 1
 
       - name: Package APK, checksums, and manifest.json
         env:
@@ -105,8 +114,9 @@ EOF
         run: |
           set -euo pipefail
           FILES=(7lite-os.apk manifest.json)
+          shopt -s nullglob
           for f in dist_assets/* *.sha256; do
-            [ -e "$f" ] && FILES+=("$f")
+            FILES+=("$f")
           done
           gh release create "$TAG_NAME" "${FILES[@]}" \
             --repo "${{ github.repository }}" \
