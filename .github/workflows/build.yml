@@ -105,34 +105,34 @@ jobs:
           ls -lh 7lite-os.apk
 
           python3 - <<'PY'
-          import hashlib, json, os, pathlib
+import hashlib, json, os, pathlib
 
-          tag = os.environ["TAG_NAME"]
-          repo = os.environ["GITHUB_REPOSITORY"]
-          base_url = f"https://github.com/{repo}/releases/download/{tag}"
-          assets = []
+tag = os.environ["TAG_NAME"]
+repo = os.environ["GITHUB_REPOSITORY"]
+base_url = f"https://github.com/{repo}/releases/download/{tag}"
+assets = []
 
-          dist_dir = pathlib.Path("dist_assets")
-          if dist_dir.exists():
-              for p in sorted(dist_dir.glob("*")):
-                  if not p.is_file():
-                      continue
-                  h = hashlib.sha256()
-                  with p.open("rb") as f:
-                      for chunk in iter(lambda: f.read(1 << 20), b""):
-                          h.update(chunk)
-                  digest = h.hexdigest()
-                  pathlib.Path(f"{p.name}.sha256").write_text(f"{digest}  {p.name}\n")
-                  assets.append({
-                      "fileName": p.name,
-                      "sizeBytes": p.stat().st_size,
-                      "sha256": digest,
-                      "downloadUrl": f"{base_url}/{p.name}",
-                  })
+dist_dir = pathlib.Path("dist_assets")
+if dist_dir.exists():
+    for p in sorted(dist_dir.iterdir()):
+        if not p.is_file():
+            continue
+        h = hashlib.sha256()
+        with p.open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        digest = h.hexdigest()
+        pathlib.Path(f"{p.name}.sha256").write_text(f"{digest}  {p.name}\n")
+        assets.append({
+            "fileName": p.name,
+            "sizeBytes": p.stat().st_size,
+            "sha256": digest,
+            "downloadUrl": f"{base_url}/{p.name}",
+        })
 
-          manifest = {"version": tag, "assets": assets}
-          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-          PY
+manifest = {"version": tag, "assets": assets}
+pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+PY
           ls -lh manifest.json
 
       - name: Upload build artifacts (backup)
@@ -152,17 +152,18 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          FILES=(7lite-os.apk manifest.json)
+          mkdir -p release_upload
+          cp 7lite-os.apk manifest.json release_upload/
           shopt -s nullglob
           for f in dist_assets/* *.sha256; do
-            FILES+=("$f")
+            cp "$f" release_upload/
           done
 
           if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG_NAME already exists — uploading assets with --clobber"
-            gh release upload "$TAG_NAME" "${FILES[@]}" --repo "$REPO" --clobber
+            gh release upload "$TAG_NAME" release_upload/* --repo "$REPO" --clobber
           else
-            gh release create "$TAG_NAME" "${FILES[@]}" \
+            gh release create "$TAG_NAME" release_upload/* \
               --repo "$REPO" \
               --target "$GITHUB_SHA" \
               --title "7lite OS ${TAG_NAME}" \
@@ -170,7 +171,7 @@ jobs:
           fi
 
       - name: Publish or update floating latest release
-        if: inputs.update_latest_release == true
+        if: ${{ inputs.update_latest_release }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -189,20 +190,21 @@ data["version"] = "latest"
 pathlib.Path("manifest.json").write_text(json.dumps(data, indent=2) + "\n")
 PY
 
-          FILES=(7lite-os.apk manifest.json)
+          rm -rf release_upload_latest
+          mkdir -p release_upload_latest
+          cp 7lite-os.apk manifest.json release_upload_latest/
           shopt -s nullglob
           for f in dist_assets/* *.sha256; do
-            FILES+=("$f")
+            cp "$f" release_upload_latest/
           done
 
           if gh release view "latest" --repo "$REPO" >/dev/null 2>&1; then
-            gh release upload "latest" "${FILES[@]}" --repo "$REPO" --clobber
+            gh release upload "latest" release_upload_latest/* --repo "$REPO" --clobber
           else
-            gh release create "latest" "${FILES[@]}" \
+            gh release create "latest" release_upload_latest/* \
               --repo "$REPO" \
               --target "$GITHUB_SHA" \
               --latest \
               --title "7lite OS Latest" \
               --notes "Floating latest release matching MainActivity and FirstRunDownloader manifest URL."
           fi
-          
