@@ -1,6 +1,7 @@
 package com.winlator.cmod;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,6 +20,10 @@ import android.text.style.ForegroundColorSpan;
 import android.util.Log;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.TextView;
 
 import androidx.annotation.IntRange;
@@ -35,6 +40,7 @@ import androidx.fragment.app.FragmentManager;
 import androidx.preference.PreferenceManager;
 
 import com.google.android.material.navigation.NavigationView;
+import com.winlator.cmod.container.Container;
 import com.winlator.cmod.container.ContainerManager;
 import com.winlator.cmod.contentdialog.ContentDialog;
 import com.winlator.cmod.contentdialog.ControllerAssignmentDialog;
@@ -74,6 +80,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     private static final String TAG = "MainActivity";
     private static final String DEFAULT_CONTAINER_NAME = "7lite OS";
+    private static final String SHELL_ASSET_URL = "file:///android_asset/win7_desktop.html";
 
     private DrawerLayout drawerLayout;
     public final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
@@ -86,6 +93,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private SaveManager saveManager;
     private ContainerManager containerManager;
     private ContentsManager contentsManager;
+
+    private WebView win7WebView;
+    private boolean shellShown = false;
 
     private boolean isDarkMode;
     private boolean allAccessFilesDialogDismissed = false;
@@ -162,9 +172,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
         ImageFsInstaller.installIfNeeded(this, () ->
             checkForAndInstallAssetContents(() -> {
-                if (containerManager.getContainers() != null && !containerManager.getContainers().isEmpty()) {
+                List<Container> containers = containerManager.getContainers();
+                if (containers != null && !containers.isEmpty()) {
                     launchFirstContainer();
-                    maybePromptAllFilesAccess();
                     return;
                 }
 
@@ -180,7 +190,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                             isBootstrappingContainer = false;
                             Log.e(TAG, "Failed to auto-create default 7lite OS container");
                         }
-                        maybePromptAllFilesAccess();
                     }));
                 } catch (JSONException e) {
                     isBootstrappingContainer = false;
@@ -199,15 +208,52 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     }
 
     private void launchFirstContainer() {
-        if (containerManager.getContainers() == null || containerManager.getContainers().isEmpty()) {
+        List<Container> containers = containerManager.getContainers();
+        if (containers == null || containers.isEmpty()) {
             isBootstrappingContainer = false;
             return;
         }
-        Intent go = new Intent(MainActivity.this, XServerDisplayActivity.class);
-        go.setAction(Intent.ACTION_VIEW);
-        go.putExtra("container_id", containerManager.getContainers().get(0).id);
-        startActivity(go);
-        finish();
+
+        Container active = containers.get(0);
+        File containerRoot = active.getRootDir(); // Confirm exact getter name in your Container class
+
+        runOnUiThread(() -> showWin7Shell(active.id, containerRoot));
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void showWin7Shell(int containerId, @Nullable File containerRoot) {
+        if (shellShown && win7WebView != null) {
+            maybePromptAllFilesAccess();
+            return;
+        }
+        shellShown = true;
+
+        win7WebView = new WebView(this);
+        WebSettings ws = win7WebView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+
+        win7WebView.addJavascriptInterface(
+                new Lite7Bridge(this, containerId, containerRoot),
+                "Lite7Bridge"
+        );
+
+        win7WebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                String readyJson = "{\"containerId\":\"" + DEFAULT_CONTAINER_NAME + "\",\"driver\":\"Turnip + DXVK\"}";
+                view.evaluateJavascript(
+                        "window.onContainerReady(" + JSONObject.quote(readyJson) + ")",
+                        null
+                );
+            }
+        });
+
+        setContentView(win7WebView);
+        win7WebView.loadUrl(SHELL_ASSET_URL);
+        maybePromptAllFilesAccess();
     }
 
     /**
@@ -346,4 +392,299 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private void showAllFilesAccessDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("USB Storage Access")
-                .setMessage("In order to grant access to additional storage devices such as USB storage device, the All Files Access permission must be granted. You can leave this disabled, or you can enable it for USB storage
+                .setMessage("In order to grant access to additional storage devices such as USB storage device, the All Files Access permission must be granted. You can leave this disabled, or you can enable it for USB storage support.")
+                .setPositiveButton("Okay", (dialog, which) -> {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                    allAccessFilesDialogDismissed = true;
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startDefaultContainerFlow();
+            } else {
+                finish();
+            }
+        }
+    }
+
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        Log.d("WinActivity", "onActivityResult called with requestCode: " + requestCode + " and resultCode: " + resultCode);
+
+        if (saveSettingsDialog != null && saveSettingsDialog.isShowing()) {
+            Log.d("WinActivity", "Forwarding result to SaveSettingsDialog");
+            saveSettingsDialog.onActivityResult(requestCode, resultCode, data);
+        } else if (saveEditDialog != null && saveEditDialog.isShowing()) {
+            Log.d("WinActivity", "Forwarding result to SaveEditDialog");
+            saveEditDialog.onActivityResult(requestCode, resultCode, data);
+        } else {
+            Log.d("WinActivity", "No dialog found for request code: " + requestCode);
+        }
+    }
+
+    private void showSavesFragment() {
+        SavesFragment fragment = new SavesFragment();
+        getSupportFragmentManager().beginTransaction()
+                .replace(R.id.FLFragmentContainer, fragment)
+                .commit();
+    }
+
+    public void showSaveEditDialog(Save saveToEdit) {
+        saveEditDialog = new SaveEditDialog(this, saveManager, containerManager, saveToEdit);
+
+        if (isDarkMode) {
+            saveEditDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background_dark);
+        } else {
+            saveEditDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background);
+        }
+
+        saveEditDialog.show();
+    }
+
+    public void onSaveAdded() {
+        Fragment currentFragment = getSupportFragmentManager().findFragmentById(R.id.FLFragmentContainer);
+        if (currentFragment instanceof SavesFragment) {
+            ((SavesFragment) currentFragment).refreshSavesList();
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (win7WebView != null && shellShown) {
+            if (win7WebView.canGoBack()) {
+                win7WebView.goBack();
+            } else {
+                finish();
+            }
+            return;
+        }
+
+        FragmentManager fragmentManager = getSupportFragmentManager();
+        List<Fragment> fragments = fragmentManager.getFragments();
+        for (Fragment fragment : fragments) {
+            if (fragment instanceof ContainersFragment && fragment.isVisible()) {
+                finish();
+                return;
+            }
+        }
+
+        show(new ContainersFragment(), true);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (win7WebView != null) {
+            win7WebView.removeJavascriptInterface("Lite7Bridge");
+            ViewGroup parent = (ViewGroup) win7WebView.getParent();
+            if (parent != null) {
+                parent.removeView(win7WebView);
+            }
+            win7WebView.stopLoading();
+            win7WebView.destroy();
+            win7WebView = null;
+        }
+        super.onDestroy();
+    }
+
+    public void setOpenFileCallback(Callback<Uri> openFileCallback) {
+        this.openFileCallback = openFileCallback;
+    }
+
+    private boolean requestAppPermissions() {
+        boolean hasWritePermission = ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        boolean hasReadPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        boolean hasManageStoragePermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager();
+
+        if (hasWritePermission && hasReadPermission && hasManageStoragePermission) {
+            return false;
+        }
+
+        if (!hasWritePermission || !hasReadPermission) {
+            String[] permissions = new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
+            ActivityCompat.requestPermissions(this, permissions, PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE);
+        }
+
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem menuItem) {
+        if (menuItem.getItemId() == android.R.id.home) {
+            if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
+                drawerLayout.closeDrawer(GravityCompat.START);
+            } else {
+                drawerLayout.openDrawer(GravityCompat.START);
+            }
+            return true;
+        } else if (menuItem.getItemId() == R.id.saves_menu_add) {
+            Intent intent = getIntent();
+            int editSaveId = intent.getIntExtra("edit_save_id", -1);
+            Save saveToEdit = editSaveId >= 0 ? saveManager.getSaveById(editSaveId) : null;
+
+            if (saveToEdit != null) {
+                if (saveEditDialog != null && saveEditDialog.isShowing()) {
+                    saveEditDialog.dismiss();
+                }
+                showSaveEditDialog(saveToEdit);
+            } else {
+                saveSettingsDialog = new SaveSettingsDialog(this, saveManager, containerManager);
+
+                if (isDarkMode) {
+                    saveSettingsDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background_dark);
+                } else {
+                    saveSettingsDialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background);
+                }
+
+                saveSettingsDialog.show();
+            }
+            return true;
+        } else {
+            return super.onOptionsItemSelected(menuItem);
+        }
+    }
+
+    public void toggleDrawer() {
+        if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
+            drawerLayout.closeDrawer(GravityCompat.START);
+        } else {
+            drawerLayout.openDrawer(GravityCompat.START);
+        }
+    }
+
+    @Override
+    public boolean onNavigationItemSelected(@NonNull MenuItem item) {
+        FragmentManager fragmentManager = getSupportFragmentManager();
+        if (fragmentManager.getBackStackEntryCount() > 0) {
+            fragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
+        }
+
+        switch (item.getItemId()) {
+            case R.id.main_menu_shortcuts:
+                show(new ShortcutsFragment(), false);
+                break;
+            case R.id.main_menu_containers:
+                show(new ContainersFragment(), false);
+                break;
+            case R.id.main_menu_input_controls:
+                show(new InputControlsFragment(selectedProfileId), false);
+                break;
+            case R.id.main_menu_controller_assignment:
+                ControllerAssignmentDialog.show(this);
+                drawerLayout.closeDrawers();
+                break;
+            case R.id.main_menu_box_rc:
+                show(new Box86_64RCFragment(), false);
+                break;
+            case R.id.main_menu_contents:
+                show(new ContentsFragment(), false);
+                break;
+            case R.id.main_menu_adrenotools_gpu_drivers:
+                show(new AdrenotoolsFragment(), false);
+                break;
+            case R.id.main_menu_saves:
+                show(new SavesFragment(), false);
+                break;
+            case R.id.main_menu_settings:
+                show(new SettingsFragment(), false);
+                break;
+            case R.id.main_menu_about:
+                showAboutDialog();
+                break;
+        }
+        return true;
+    }
+
+    private void show(Fragment fragment, boolean reverse) {
+        FragmentManager fragmentManager = getSupportFragmentManager();
+        if (reverse) {
+            fragmentManager.beginTransaction()
+                    .setCustomAnimations(R.anim.slide_in_down, R.anim.slide_out_up)
+                    .replace(R.id.FLFragmentContainer, fragment)
+                    .commit();
+        } else {
+            fragmentManager.beginTransaction()
+                    .setCustomAnimations(R.anim.slide_in_up, R.anim.slide_out_down)
+                    .replace(R.id.FLFragmentContainer, fragment)
+                    .commit();
+        }
+
+        drawerLayout.closeDrawer(GravityCompat.START);
+    }
+
+    private void showAboutDialog() {
+        ContentDialog dialog = new ContentDialog(this, R.layout.about_dialog);
+        dialog.findViewById(R.id.LLBottomBar).setVisibility(View.GONE);
+
+        if (isDarkMode) {
+            dialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background_dark);
+        } else {
+            dialog.getWindow().setBackgroundDrawableResource(R.drawable.content_dialog_background);
+        }
+
+        try {
+            final PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+
+            TextView tvWebpage = dialog.findViewById(R.id.TVWebpage);
+            tvWebpage.setText(Html.fromHtml("<a href=\"https://www.winlator.org\">winlator.org</a>", Html.FROM_HTML_MODE_LEGACY));
+            tvWebpage.setMovementMethod(LinkMovementMethod.getInstance());
+
+            ((TextView) dialog.findViewById(R.id.TVAppVersion)).setText(getString(R.string.version) + " " + pInfo.versionName);
+
+            String creditsAndThirdPartyAppsHTML = String.join("<br />",
+                    "Winlator was created by Brunodev85 (<a href=\"https://github.com/brunodev85\">Git</a>)",
+                    "Winlator Cmod by <a href=\"https://github.com/coffincolors/winlator\">coffincolors</a>, <a href=\"https://github.com/Pipetto-crypto/winlator\">Pipetto-crypto</a>",
+                    "Winlator Glibc by longjunyu2 (<a href=\"https://github.com/longjunyu2/winlator/\">Fork</a>)",
+                    "Winlator OpenXR by lvonasek (<a href=\"https://github.com/lvonasek\">Git</a>)",
+                    "Big Picture Mode Music by Fumer",
+                    "---",
+                    "Ubuntu RootFs (<a href=\"https://releases.ubuntu.com/focal\">Focal Fossa</a>)",
+                    "Wine (<a href=\"https://www.winehq.org\">winehq.org</a>)",
+                    "Box86/Box64 by <a href=\"https://github.com/ptitSeb\">ptitseb</a>",
+                    "PRoot (<a href=\"https://proot-me.github.io\">proot-me.github.io</a>)",
+                    "Mesa (Turnip/Zink/VirGL) (<a href=\"https://www.mesa3d.org\">mesa3d.org</a>)",
+                    "DXVK (<a href=\"https://github.com/doitsujin/dxvk\">github.com/doitsujin/dxvk</a>)",
+                    "VKD3D (<a href=\"https://gitlab.winehq.org/wine/vkd3d\">gitlab.winehq.org/wine/vkd3d</a>)",
+                    "D8VK (<a href=\"https://github.com/AlpyneDreams/d8vk\">github.com/AlpyneDreams/d8vk</a>)",
+                    "CNC DDraw (<a href=\"https://github.com/FunkyFr3sh/cnc-ddraw\">github.com/FunkyFr3sh/cnc-ddraw</a>)"
+            );
+
+            TextView tvCreditsAndThirdPartyApps = dialog.findViewById(R.id.TVCreditsAndThirdPartyApps);
+            tvCreditsAndThirdPartyApps.setText(Html.fromHtml(creditsAndThirdPartyAppsHTML, Html.FROM_HTML_MODE_LEGACY));
+            tvCreditsAndThirdPartyApps.setMovementMethod(LinkMovementMethod.getInstance());
+        } catch (PackageManager.NameNotFoundException e) {
+            Log.e(TAG, "Failed to read package info", e);
+        }
+
+        dialog.show();
+    }
+
+    private void setNavigationViewItemTextColor(NavigationView navigationView, int color) {
+        for (int i = 0; i < navigationView.getMenu().size(); i++) {
+            MenuItem menuItem = navigationView.getMenu().getItem(i);
+            setMenuItemTextColor(menuItem, color);
+
+            if (menuItem.hasSubMenu()) {
+                for (int j = 0; j < menuItem.getSubMenu().size(); j++) {
+                    MenuItem subMenuItem = menuItem.getSubMenu().getItem(j);
+                    setMenuItemTextColor(subMenuItem, color);
+                }
+            }
+        }
+    }
+
+    private void setMenuItemTextColor(MenuItem menuItem, int color) {
+        SpannableString spanString = new SpannableString(menuItem.getTitle());
+        spanString.setSpan(new ForegroundColorSpan(color), 0, spanString.length(), 0);
+        menuItem.setTitle(spanString);
+    }
+}
