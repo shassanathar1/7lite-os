@@ -1,7 +1,15 @@
 name: Build APK
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag for APK and split assets (default: build-<run_number>)"
+        required: false
+        default: ""
+
 permissions:
   contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -9,20 +17,76 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+          submodules: recursive
+
       - name: Fetch native sources
         run: |
           rm -rf app/src/main/cpp/OpenXR-SDK app/src/main/cpp/sdl2
           git clone https://github.com/KhronosGroup/OpenXR-SDK.git app/src/main/cpp/OpenXR-SDK
           git -C app/src/main/cpp/OpenXR-SDK checkout 977f6675bc0057d5a54ed290cb5c71c699b1c0ab
           git clone --depth 1 --branch release-2.32.8 https://github.com/libsdl-org/SDL.git app/src/main/cpp/sdl2
+
+      - name: Stage heavy assets out of APK
+        run: |
+          mkdir -p dist_assets app/src/main/assets/contents
+          find app/src/main/assets/contents -maxdepth 2 -type f \( -name "*.wcp" -o -name "*.tar*" -o -name "*.xz" -o -name "*.zst" -o -name "*.7z" \) -exec mv -t dist_assets/ {} +
+          ls -lh dist_assets || true
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
-      - run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
-      - name: Rename APK
-        run: cp "$(find . -path '*build/outputs/apk*' -name '*.apk' | head -1)" 7lite-os.apk
-      - name: Create release
+
+      - name: Build slim debug APK
+        run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+
+      - name: Package APK, checksums, and manifest.json
+        env:
+          TAG_NAME: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
+        run: |
+          APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
+          test -n "$APK_SRC"
+          cp "$APK_SRC" 7lite-os.apk
+          ls -lh 7lite-os.apk
+
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG_NAME}"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+
+          tag = os.environ["TAG_NAME"]
+          base_url = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
+          assets = []
+
+          for p in sorted(pathlib.Path("dist_assets").glob("*")):
+              if not p.is_file():
+                  continue
+              h = hashlib.sha256(p.read_bytes()).hexdigest()
+              sha_path = pathlib.Path(f"{p.name}.sha256")
+              sha_path.write_text(f"{h}  {p.name}\n")
+              assets.append({
+                  "fileName": p.name,
+                  "sizeBytes": p.stat().st_size,
+                  "sha256": h,
+                  "downloadUrl": f"{base_url}/{p.name}"
+              })
+
+          manifest = {
+              "version": tag,
+              "assets": assets
+          }
+          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+
+      - name: Create release and upload artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${{ github.run_number }}" 7lite-os.apk --repo ${{ github.repository }} --title "7lite OS build ${{ github.run_number }}" --notes "Debug build"
+          TAG_NAME: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
+        run: |
+          FILES=(7lite-os.apk manifest.json)
+          for f in dist_assets/* *.sha256; do
+            [ -e "$f" ] && FILES+=("$f")
+          done
+          gh release create "$TAG_NAME" "${FILES[@]}" \
+            --repo "${{ github.repository }}" \
+            --title "7lite OS ${TAG_NAME}" \
+            --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
