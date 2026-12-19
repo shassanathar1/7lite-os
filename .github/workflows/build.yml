@@ -58,9 +58,13 @@ jobs:
 
       - name: Package APK, checksums, and manifest.json
         env:
-          TAG_NAME: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          TAG_NAME="${INPUT_TAG:-build-${RUN_NUMBER}}"
+          echo "TAG_NAME=$TAG_NAME" >> "$GITHUB_ENV"
+
           APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
           test -n "$APK_SRC"
           cp "$APK_SRC" 7lite-os.apk
@@ -98,8 +102,8 @@ EOF
       - name: Create release and upload artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
         run: |
+          set -euo pipefail
           FILES=(7lite-os.apk manifest.json)
           for f in dist_assets/* *.sha256; do
             [ -e "$f" ] && FILES+=("$f")
