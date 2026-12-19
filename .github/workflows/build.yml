@@ -7,6 +7,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+      - name: Fetch native sources
+        run: |
+          rm -rf app/src/main/cpp/OpenXR-SDK app/src/main/cpp/sdl2
+          git clone https://github.com/KhronosGroup/OpenXR-SDK.git app/src/main/cpp/OpenXR-SDK
+          git -C app/src/main/cpp/OpenXR-SDK checkout 977f6675bc0057d5a54ed290cb5c71c699b1c0ab
+          git clone --depth 1 --branch release-2.32.8 https://github.com/libsdl-org/SDL.git app/src/main/cpp/sdl2
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
