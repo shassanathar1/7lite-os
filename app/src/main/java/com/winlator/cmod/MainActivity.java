@@ -372,7 +372,12 @@ return;
                 .setNegativeButton("Cancel", null)
                 .show();
     }
-
+private void launchFirstContainer() {
+    Intent go = new Intent(MainActivity.this, XServerDisplayActivity.class);
+    go.setAction(Intent.ACTION_VIEW);
+    go.putExtra("container_id", containerManager.getContainers().get(0).id);
+    startActivity(go);
+}
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
