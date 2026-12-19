@@ -36,8 +36,25 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Cache Gradle packages
+        id: gradle-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Build slim debug APK
-        run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug
+        run: |
+          chmod +x gradlew
+          if ! ./gradlew --no-daemon assembleDebug; then
+            echo "Retrying assembleDebug after transient repository/429 failure..."
+            sleep 15
+            ./gradlew --no-daemon assembleDebug
+          fi
 
       - name: Package APK, checksums, and manifest.json
         env:
@@ -72,19 +89,4 @@ jobs:
               "version": tag,
               "assets": assets
           }
-          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-          PY
-
-      - name: Create release and upload artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ inputs.release_tag != '' && inputs.release_tag || format('build-{0}', github.run_number) }}
-        run: |
-          FILES=(7lite-os.apk manifest.json)
-          for f in dist_assets/* *.sha256; do
-            [ -e "$f" ] && FILES+=("$f")
-          done
-          gh release create "$TAG_NAME" "${FILES[@]}" \
-            --repo "${{ github.repository }}" \
-            --title "7lite OS ${TAG_NAME}" \
-            --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
+          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent
