@@ -13,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,9 +31,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist_assets app/src/main/assets/contents
+          # --backup=numbered avoids silent overwrite if two files share a name
           find app/src/main/assets/contents -maxdepth 2 -type f \
             \( -name "*.wcp" -o -name "*.tar*" -o -name "*.xz" -o -name "*.zst" -o -name "*.7z" \) \
-            -print0 | xargs -0 -r mv -t dist_assets/
+            -print0 | xargs -0 -r mv --backup=numbered -t dist_assets/
           ls -lh dist_assets || true
 
       - uses: actions/setup-java@v4
@@ -41,7 +43,6 @@ jobs:
           java-version: 17
 
       - name: Cache Gradle packages
-        id: gradle-cache
         uses: actions/cache@v4
         with:
           path: |
@@ -56,7 +57,7 @@ jobs:
           set -euo pipefail
           chmod +x gradlew
           for attempt in 1 2 3; do
-            if ./gradlew --no-daemon assembleDebug; then
+            if ./gradlew --no-daemon --stacktrace assembleDebug; then
               exit 0
             fi
             echo "assembleDebug failed (attempt $attempt), retrying after 15s..."
@@ -73,39 +74,42 @@ jobs:
           set -euo pipefail
           TAG_NAME="${INPUT_TAG:-build-${RUN_NUMBER}}"
           echo "TAG_NAME=$TAG_NAME" >> "$GITHUB_ENV"
+          export TAG_NAME   # GITHUB_ENV only applies to later steps; Python needs it now
 
           APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
           test -n "$APK_SRC"
           cp "$APK_SRC" 7lite-os.apk
           ls -lh 7lite-os.apk
 
-          cat <<'EOF' > make_manifest.py
-import hashlib, json, os, pathlib
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
 
-tag = os.environ["TAG_NAME"]
-repo = os.environ["GITHUB_REPOSITORY"]
-base_url = f"https://github.com/{repo}/releases/download/{tag}"
-assets = []
+          tag = os.environ["TAG_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          assets = []
 
-dist_dir = pathlib.Path("dist_assets")
-if dist_dir.exists():
-    for p in sorted(dist_dir.glob("*")):
-        if not p.is_file():
-            continue
-        h = hashlib.sha256(p.read_bytes()).hexdigest()
-        sha_path = pathlib.Path(f"{p.name}.sha256")
-        sha_path.write_text(f"{h}  {p.name}\n")
-        assets.append({
-            "fileName": p.name,
-            "sizeBytes": p.stat().st_size,
-            "sha256": h,
-            "downloadUrl": f"{base_url}/{p.name}",
-        })
+          dist_dir = pathlib.Path("dist_assets")
+          if dist_dir.exists():
+              for p in sorted(dist_dir.glob("*")):
+                  if not p.is_file():
+                      continue
+                  h = hashlib.sha256()
+                  with p.open("rb") as f:
+                      for chunk in iter(lambda: f.read(1 << 20), b""):
+                          h.update(chunk)
+                  digest = h.hexdigest()
+                  pathlib.Path(f"{p.name}.sha256").write_text(f"{digest}  {p.name}\n")
+                  assets.append({
+                      "fileName": p.name,
+                      "sizeBytes": p.stat().st_size,
+                      "sha256": digest,
+                      "downloadUrl": f"{base_url}/{p.name}",
+                  })
 
-manifest = {"version": tag, "assets": assets}
-pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-EOF
-          python3 make_manifest.py
+          manifest = {"version": tag, "assets": assets}
+          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
           ls -lh manifest.json
 
       - name: Upload build artifacts (backup)
@@ -115,13 +119,14 @@ EOF
           path: |
             7lite-os.apk
             manifest.json
-            dist_assets/*.sha256
+            *.sha256
           retention-days: 7
           if-no-files-found: warn
 
       - name: Create or update release and upload artifacts
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           FILES=(7lite-os.apk manifest.json)
@@ -130,14 +135,13 @@ EOF
             FILES+=("$f")
           done
 
-          if gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+          if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
             echo "Release $TAG_NAME already exists — uploading assets with --clobber"
-            gh release upload "$TAG_NAME" "${FILES[@]}" \
-              --repo "${{ github.repository }}" \
-              --clobber
+            gh release upload "$TAG_NAME" "${FILES[@]}" --repo "$REPO" --clobber
           else
             gh release create "$TAG_NAME" "${FILES[@]}" \
-              --repo "${{ github.repository }}" \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
               --title "7lite OS ${TAG_NAME}" \
               --notes "Slim debug APK with split rootfs/WCP assets and SHA-256 manifest."
           fi
