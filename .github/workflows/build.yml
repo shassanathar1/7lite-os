@@ -42,6 +42,16 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
       - name: Install zip, zstd, and image tools
         run: sudo apt-get update && sudo apt-get install -y zip zstd jq file pngcrush imagemagick
 
@@ -82,7 +92,7 @@ jobs:
             fi
           done
 
-            - name: Build Android APK
+      - name: Build Android APK
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -100,7 +110,6 @@ jobs:
             sleep "$sleep_sec"
             attempt=$((attempt + 1))
           done
-          
 
       - name: Stage APK
         run: |
