@@ -14,17 +14,24 @@ on:
       - 'app/src/main/java/com/winlator/cmod/MainActivity.java'
       - 'app/src/main/assets/win7_desktop.html'
       - 'app/src/main/res/**'
+      - 'app/build.gradle*'
       - '.github/workflows/build.yml'
 
 permissions:
   contents: write
 
+# Avoid two runs racing to update the same release
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Prepare native dependencies (OpenXR-SDK & SDL2 fallback)
         run: |
@@ -37,20 +44,13 @@ jobs:
           fi
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Cache Gradle packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: |
-            gradle-${{ runner.os }}-
+      - name: Set up Gradle (with caching)
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Install zip, zstd, and image tools
         run: sudo apt-get update && sudo apt-get install -y zip zstd jq file pngcrush imagemagick
@@ -71,7 +71,7 @@ jobs:
           rm -f dist_assets/7lite-assets.zip dist_assets/7lite-assets.zip.sha256
           if [ -n "$(ls -A release_bundle 2>/dev/null)" ]; then
             (cd release_bundle && zip -r -1 ../dist_assets/7lite-assets.zip .)
-            sha256sum dist_assets/7lite-assets.zip | awk '{print $1}' > dist_assets/7lite-assets.zip.sha256
+            (cd dist_assets && sha256sum 7lite-assets.zip | awk '{print $1}' > 7lite-assets.zip.sha256)
           fi
           ls -lh dist_assets || true
 
@@ -84,35 +84,34 @@ jobs:
               convert -size 48x48 xc:none "$f"
               continue
             fi
-            if ! pngcrush -q -rem alla -reduce "$f" "${f}.fixed" 2>/dev/null; then
-              echo "Corrupt PNG chunks, regenerating: $f"
-              convert "$f" -strip "$f"
-            else
+            if pngcrush -q -rem alla -reduce "$f" "${f}.fixed" 2>/dev/null; then
               mv "${f}.fixed" "$f"
+            else
+              echo "Corrupt PNG chunks, regenerating: $f"
+              rm -f "${f}.fixed"
+              convert "$f" -strip "$f"
             fi
           done
 
-      - name: Clean APK build
+      - name: Remove duplicate baseline profiles
+        run: |
+          # AGP generates assets/dexopt/baseline.prof itself; a copy in the
+          # source assets makes packageRelease fail with "cannot overwrite"
+          find app/src/main -path '*assets/dexopt/baseline.prof*' -type f -print -delete || true
+
+      - name: Build release APK
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          rm -rf app/build .gradle/configuration-cache
+          rm -rf app/build
 
           attempt=1
           max_attempts=3
-          while true; do
-            if ./gradlew clean --no-daemon --no-configuration-cache && \
-               ./gradlew assembleRelease --no-daemon --no-configuration-cache --rerun-tasks; then
-              break
-            fi
-
-            rm -rf app/build .gradle/configuration-cache
+          until ./gradlew clean assembleRelease --no-daemon --no-configuration-cache --stacktrace; do
             if [ "$attempt" -ge "$max_attempts" ]; then
-              echo "Gradle failed after $max_attempts attempts; trying offline..."
-              ./gradlew assembleRelease --no-daemon --no-configuration-cache --offline
-              break
+              echo "Gradle failed after $max_attempts attempts"
+              exit 1
             fi
-
             sleep_sec=$((attempt * 20))
             echo "Retry $attempt/$max_attempts in ${sleep_sec}s..."
             sleep "$sleep_sec"
@@ -126,8 +125,16 @@ jobs:
           APK_SRC=$(find app/build/outputs/apk -name '*.apk' | head -n 1)
           test -n "$APK_SRC"
           cp "$APK_SRC" dist_assets/7lite-os.apk
-          sha256sum dist_assets/7lite-os.apk | awk '{print $1}' > dist_assets/7lite-os.apk.sha256
+          (cd dist_assets && sha256sum 7lite-os.apk | awk '{print $1}' > 7lite-os.apk.sha256)
           ls -lh dist_assets/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: 7lite-os
+          path: dist_assets/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Publish single-archive latest release
         if: github.event_name == 'push' || inputs.update_latest_release
@@ -140,9 +147,8 @@ jobs:
             gh release create "$TAG" --title "7lite OS Latest" --notes "Single-archive 7lite OS release"
           fi
 
-          # Remove old split assets / mp3 if present so only APK + single ZIP remain
-          OLD_ASSETS=$(gh release view "$TAG" --json assets --jq '.assets[].name' || true)
-          for name in $OLD_ASSETS; do
+          # Remove old split assets / mp3 so only APK + single ZIP remain
+          gh release view "$TAG" --json assets --jq '.assets[].name' | while IFS= read -r name; do
             case "$name" in
               7lite-os.apk|7lite-os.apk.sha256|7lite-assets.zip|7lite-assets.zip.sha256) ;;
               *) gh release delete-asset "$TAG" "$name" --yes || true ;;
