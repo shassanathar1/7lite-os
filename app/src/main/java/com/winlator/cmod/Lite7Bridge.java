@@ -1,19 +1,22 @@
 package com.winlator.cmod;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Environment;
 import android.webkit.JavascriptInterface;
+
+import androidx.preference.PreferenceManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Locale;
 
 public class Lite7Bridge {
-    private static final String PREFS = "lite7_prefs";
-    private static final String KEY_STATE = "desktop_state_json";
-    private static final String KEY_GFX = "display_config_json";
+    private static final String PREF_KEY_CONFIG = "lite7_shell_config_v1";
 
     private final Context context;
     private final int containerId;
@@ -27,76 +30,138 @@ public class Lite7Bridge {
 
     @JavascriptInterface
     public String loadConfig() {
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return sp.getString(KEY_STATE, "");
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        return prefs.getString(PREF_KEY_CONFIG, "");
     }
 
     @JavascriptInterface
     public void saveConfig(String json) {
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        sp.edit().putString(KEY_STATE, json).apply();
-    }
-
-    @JavascriptInterface
-    public String listDir(String virtualPath) {
-        JSONArray arr = new JSONArray();
-        File target = resolveVirtualPath(virtualPath);
-        if (target == null || !target.exists() || !target.isDirectory()) {
-            return "[]";
-        }
-        File[] files = target.listFiles();
-        if (files == null) return "[]";
-
-        for (File f : files) {
-            try {
-                JSONObject o = new JSONObject();
-                String name = f.getName();
-                o.put("name", name);
-                o.put("path", new File(virtualPath, name).getPath().replace('\\', '/'));
-                if (f.isDirectory()) {
-                    o.put("type", "dir");
-                } else if (name.toLowerCase().endsWith(".exe") || name.toLowerCase().endsWith(".msi")) {
-                    o.put("type", "exe");
-                } else {
-                    o.put("type", "file");
-                }
-                arr.put(o);
-            } catch (Exception ignored) {}
-        }
-        return arr.toString();
-    }
-
-    @JavascriptInterface
-    public void launchExe(String windowsOrVirtualPath) {
-        Intent intent = new Intent(context, XServerDisplayActivity.class);
-        intent.setAction(Intent.ACTION_VIEW);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        intent.putExtra("container_id", containerId);
-        // Match your fork's XServerDisplayActivity extra key if different (e.g., "shortcut_path" / "exe_path")
-        intent.putExtra("exe_path", windowsOrVirtualPath);
-        context.startActivity(intent);
+        if (json == null) return;
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        prefs.edit().putString(PREF_KEY_CONFIG, json).apply();
     }
 
     @JavascriptInterface
     public void applyDisplayConfig(String json) {
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        sp.edit().putString(KEY_GFX, json).apply();
+        saveConfig(json);
+    }
+
+    @JavascriptInterface
+    public String listDir(String virtualPath) {
+        try {
+            File dir = resolveVirtualPath(virtualPath);
+            if (dir == null || !dir.exists() || !dir.isDirectory()) {
+                return "[]";
+            }
+
+            File[] files = dir.listFiles();
+            if (files == null || files.length == 0) {
+                return "[]";
+            }
+
+            Arrays.sort(files, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    if (a.isDirectory() != b.isDirectory()) {
+                        return a.isDirectory() ? -1 : 1;
+                    }
+                    return a.getName().compareToIgnoreCase(b.getName());
+                }
+            });
+
+            String base = (virtualPath == null || virtualPath.trim().isEmpty()) ? "C:" : virtualPath.trim();
+            JSONArray arr = new JSONArray();
+
+            for (File f : files) {
+                JSONObject item = new JSONObject();
+                item.put("name", f.getName());
+                String lower = f.getName().toLowerCase(Locale.ROOT);
+                String type = f.isDirectory() ? "dir" : (lower.endsWith(".exe") ? "exe" : "file");
+                item.put("type", type);
+                item.put("path", base.endsWith("/") ? base + f.getName() : base + "/" + f.getName());
+                arr.put(item);
+            }
+            return arr.toString();
+        } catch (Exception e) {
+            return "[]";
+        }
+    }
+
+    @JavascriptInterface
+    public String launchExe(String virtualPath) {
+        try {
+            File target = resolveVirtualPath(virtualPath);
+            if (target == null || !target.exists()) {
+                return "{\"ok\":false,\"error\":\"Executable not found\"}";
+            }
+            JSONObject res = new JSONObject();
+            res.put("ok", true);
+            res.put("containerId", containerId);
+            res.put("path", target.getAbsolutePath());
+            return res.toString();
+        } catch (Exception e) {
+            return "{\"ok\":false,\"error\":\"Launch failed\"}";
+        }
     }
 
     private File resolveVirtualPath(String virtualPath) {
-        if (containerRoot == null) return null;
-        if (virtualPath == null || virtualPath.isEmpty() || "C:".equalsIgnoreCase(virtualPath)) {
-            File driveC = new File(containerRoot, "drive_c");
-            return driveC.exists() ? driveC : containerRoot;
+        String p = (virtualPath == null) ? "C:" : virtualPath.trim();
+        File driveC = resolveDriveCRoot();
+        File driveD = resolveDriveDRoot();
+
+        if (p.equalsIgnoreCase("C:") || p.equalsIgnoreCase("C:/")) {
+            return driveC;
         }
-        if ("D:".equalsIgnoreCase(virtualPath)) {
-            File dDrive = new File(containerRoot, "dosdevices/d:");
-            return dDrive.exists() ? dDrive : containerRoot;
+        if (p.toUpperCase(Locale.ROOT).startsWith("C:/")) {
+            return new File(driveC, p.substring(3));
         }
-        String norm = virtualPath.replace('\\', '/');
-        if (norm.startsWith("C:/")) {
-            return new File(containerRoot, "drive_c/" + norm.substring(3));
+        if (p.equalsIgnoreCase("D:") || p.equalsIgnoreCase("D:/")) {
+            return driveD;
         }
-        return new File(containerRoot, "drive_c/users/Public/" + norm);
+        if (p.toUpperCase(Locale.ROOT).startsWith("D:/")) {
+            return new File(driveD, p.substring(3));
+        }
+        if (p.equalsIgnoreCase("Desktop")) {
+            return new File(driveC, "users/Public/Desktop");
+        }
+        if (p.equalsIgnoreCase("Documents")) {
+            return new File(driveC, "users/Public/Documents");
+        }
+        if (p.equalsIgnoreCase("Pictures")) {
+            return new File(driveC, "users/Public/Pictures");
+        }
+        if (p.equalsIgnoreCase("Downloads")) {
+            File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            return (dl != null && dl.exists()) ? dl : new File(driveC, "users/Public/Downloads");
+        }
+        return new File(driveC, p);
+    }
+
+    private File resolveDriveCRoot() {
+        if (containerRoot != null) {
+            File directDriveC = new File(containerRoot, "drive_c");
+            if (directDriveC.exists()) return directDriveC;
+
+            File dosDevicesC = new File(containerRoot, ".wine/dosdevices/c:");
+            if (dosDevicesC.exists()) return dosDevicesC;
+
+            File altDosC = new File(containerRoot, "dosdevices/c:");
+            if (altDosC.exists()) return altDosC;
+
+            File rootfsDriveC = new File(containerRoot, "rootfs/drive_c");
+            if (rootfsDriveC.exists()) return rootfsDriveC;
+
+            return containerRoot;
+        }
+        return new File(context.getFilesDir(), "containers/default_7lite/drive_c");
+    }
+
+    private File resolveDriveDRoot() {
+        File extStorage = Environment.getExternalStorageDirectory();
+        if (extStorage != null && extStorage.exists()) {
+            return extStorage;
+        }
+        File extFiles = context.getExternalFilesDir(null);
+        return extFiles != null ? extFiles : context.getFilesDir();
     }
 }
