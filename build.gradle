@@ -12,8 +12,6 @@ buildscript {
 
 apply plugin: 'com.android.application'
 
-tasks.register("prepareKotlinBuildScriptModel") {}
-
 android {
     namespace 'com.winlator.cmod'
 
