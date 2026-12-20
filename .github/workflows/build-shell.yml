@@ -1,0 +1,28 @@
+name: Build SmartX shell
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'shell/smartx-shell.c'
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install compiler
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+      - name: Build smartx-shell.exe (64-bit)
+        run: |
+          mkdir -p app/src/main/assets
+          x86_64-w64-mingw32-gcc -O2 -Wall -mwindows -s \
+            -o app/src/main/assets/smartx-shell.exe shell/smartx-shell.c
+          ls -l app/src/main/assets/smartx-shell.exe
+      - name: Commit exe
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add app/src/main/assets/smartx-shell.exe
+          git commit -m "Build smartx-shell.exe" || echo "No changes"
+          git push
