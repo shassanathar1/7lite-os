@@ -3,11 +3,10 @@ name: Build SmartX APK1
 on:
   push:
     branches: [ main, master, cmod_bionic ]
-  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -60,10 +59,10 @@ jobs:
         with:
           validate-wrappers: false
 
-      - name: Build APK
+      - name: Build release APK
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace --console=plain > build.log 2>&1 || {
+          ./gradlew assembleRelease --stacktrace --console=plain > build.log 2>&1 || {
             echo "BUILD FAILED"
             grep -E "error:|cannot find symbol|symbol:|location:" build.log | head -40 | while IFS= read -r line; do
               echo "::error::${line}"
@@ -73,9 +72,25 @@ jobs:
           }
           tail -5 build.log
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Prepare release file
+        id: pack
+        run: |
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK" || { echo "No release APK found"; exit 1; }
+          TAG="build-${{ github.run_number }}"
+          NAME="SmartX-Emulator-${TAG}.apk"
+          cp "$APK" "$NAME"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          ls -l "$NAME"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: SmartX-Emulator-debug
-          path: app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
+          tag_name: ${{ steps.pack.outputs.tag }}
+          name: SmartX Emulator ${{ steps.pack.outputs.tag }}
+          body: |
+            SmartX Emulator release APK.
+            Built from commit ${{ github.sha }} on branch ${{ github.ref_name }}.
+          files: ${{ steps.pack.outputs.name }}
+          target_commitish: ${{ github.sha }}
