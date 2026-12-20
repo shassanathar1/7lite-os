@@ -1,13 +1,11 @@
 package com.winlator.cmod;
 
 import android.Manifest;
-import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -23,14 +21,7 @@ import android.view.Gravity;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.ConsoleMessage;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.IntRange;
@@ -66,18 +57,10 @@ import com.winlator.cmod.xenvironment.ImageFsInstaller;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -85,11 +68,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 public class MainActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
     public static final @IntRange(from = 1, to = 19) byte CONTAINER_PATTERN_COMPRESSION_LEVEL = 9;
@@ -99,14 +79,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public static final byte OPEN_DIRECTORY_REQUEST_CODE = 4;
 
     private static final String TAG = "MainActivity";
-    private static final String DEFAULT_CONTAINER_NAME = "7lite OS";
-    private static final String SHELL_ASSET_URL = "file:///android_asset/win7_desktop.html";
-    private static final String REPO_SLUG = "shassanathar1/7lite-os";
-    private static final String RELEASE_TAG = "latest";
-    private static final String ASSET_ZIP_URL =
-            "https://github.com/" + REPO_SLUG + "/releases/download/" + RELEASE_TAG + "/7lite-assets.zip";
-    private static final String ASSET_ZIP_SHA_URL =
-            "https://github.com/" + REPO_SLUG + "/releases/download/" + RELEASE_TAG + "/7lite-assets.zip.sha256";
+    private static final String DEFAULT_CONTAINER_NAME = "SmartX";
 
     private DrawerLayout drawerLayout;
     public final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
@@ -120,16 +93,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private ContainerManager containerManager;
     private ContentsManager contentsManager;
 
-    private FrameLayout shellHost;
-    private WebView win7WebView;
-    private final AtomicBoolean shellLoaded = new AtomicBoolean(false);
-    private final AtomicBoolean shellLoadFailed = new AtomicBoolean(false);
     private final AtomicBoolean bootstrapStarted = new AtomicBoolean(false);
-    private final List<String> pendingJsQueue = new ArrayList<>();
-    private volatile boolean isBootstrappingContainer = false;
-    private boolean shellShown = false;
-
-    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean desktopLaunched = new AtomicBoolean(false);
+    private TextView splashStatus;
 
     private boolean isDarkMode;
     private boolean allAccessFilesDialogDismissed = false;
@@ -158,6 +124,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         contentsManager = new ContentsManager(this);
 
         Intent intent = getIntent();
+
+        // Advanced / settings screens (opened from inside the app) keep the stock drawer UI.
         editInputControls = intent.getBooleanExtra("edit_input_controls", false);
         if (editInputControls) {
             selectedProfileId = intent.getIntExtra("selected_profile_id", 0);
@@ -171,122 +139,45 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return;
         }
 
-        mountShellFirstUi();
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private void mountShellFirstUi() {
-        shellLoaded.set(false);
-        shellLoadFailed.set(false);
-        shellShown = false;
-        synchronized (pendingJsQueue) {
-            pendingJsQueue.clear();
+        // Normal start: splash -> setup (first time only) -> straight to the desktop.
+        mountSplash();
+        if (bootstrapStarted.compareAndSet(false, true)) {
+            if (!requestAppPermissions()) {
+                runBootstrap();
+            }
         }
-
-        shellHost = new FrameLayout(this);
-        shellHost.setBackgroundColor(Color.parseColor("#041124"));
-
-        win7WebView = new WebView(this);
-        win7WebView.setBackgroundColor(Color.parseColor("#041124"));
-
-        WebSettings ws = win7WebView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setAllowFileAccess(true);
-        ws.setAllowContentAccess(true);
-        ws.setDatabaseEnabled(true);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-
-        File fallbackRoot = new File(new File(getFilesDir(), "containers"), "default_7lite");
-        //noinspection ResultOfMethodCallIgnored
-        fallbackRoot.mkdirs();
-        win7WebView.addJavascriptInterface(new Lite7Bridge(this, 1, fallbackRoot), "Lite7Bridge");
-
-        win7WebView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
-                Log.d(TAG, "WebView: " + consoleMessage.message());
-                return super.onConsoleMessage(consoleMessage);
-            }
-        });
-
-        win7WebView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageStarted(WebView view, String url, Bitmap favicon) {
-                super.onPageStarted(view, url, favicon);
-                shellLoaded.set(false);
-                shellLoadFailed.set(false);
-            }
-
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                if (shellLoadFailed.get() || url == null || !url.contains("win7_desktop.html")) {
-                    return;
-                }
-                shellLoaded.set(true);
-                shellShown = true;
-                flushPendingJs();
-                if (bootstrapStarted.compareAndSet(false, true)) {
-                    if (!requestAppPermissions()) {
-                        startSingleZipBootstrap();
-                    }
-                }
-            }
-
-            @Override
-            public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
-                super.onReceivedError(view, errorCode, description, failingUrl);
-                shellLoaded.set(false);
-                shellLoadFailed.set(true);
-                shellShown = false;
-                showShellLoadFailure("WebView error " + errorCode + ": " + description);
-            }
-        });
-
-        shellHost.addView(win7WebView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-        ));
-        setContentView(shellHost);
-        win7WebView.loadUrl(SHELL_ASSET_URL);
     }
 
-    private void showShellLoadFailure(String reason) {
+    private void mountSplash() {
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#0B1F3A"));
+
+        TextView title = new TextView(this);
+        title.setText("SmartX");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(36f);
+        title.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        root.addView(title, titleLp);
+
+        splashStatus = new TextView(this);
+        splashStatus.setText("Starting desktop...");
+        splashStatus.setTextColor(Color.parseColor("#22D3EE"));
+        splashStatus.setTextSize(14f);
+        splashStatus.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        statusLp.bottomMargin = 160;
+        root.addView(splashStatus, statusLp);
+
+        setContentView(root);
+    }
+
+    private void setSplashStatus(String text) {
         runOnUiThread(() -> {
-            if (shellHost == null) return;
-            shellHost.removeAllViews();
-
-            LinearLayout box = new LinearLayout(this);
-            box.setOrientation(LinearLayout.VERTICAL);
-            box.setGravity(Gravity.CENTER);
-            box.setPadding(48, 48, 48, 48);
-
-            TextView title = new TextView(this);
-            title.setText("Windows 7 Shell Failed to Load");
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(18f);
-
-            TextView msg = new TextView(this);
-            msg.setText(reason);
-            msg.setTextColor(Color.parseColor("#FFD1A6"));
-            msg.setPadding(0, 16, 0, 24);
-
-            Button retry = new Button(this);
-            retry.setText("Reload Windows 7 Shell");
-            retry.setOnClickListener(v -> {
-                bootstrapStarted.set(false);
-                isBootstrappingContainer = false;
-                mountShellFirstUi();
-            });
-
-            box.addView(title);
-            box.addView(msg);
-            box.addView(retry);
-            shellHost.addView(box, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-            ));
+            if (splashStatus != null) splashStatus.setText(text);
         });
     }
 
@@ -316,314 +207,53 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
     }
 
-    private void startSingleZipBootstrap() {
-        File containerDir = new File(getFilesDir(), "containers/default_7lite");
-        File marker = new File(containerDir, ".provisioned_v1");
-        if (marker.exists() && hasAnyContainerContent(containerDir)) {
-            startDefaultContainerFlow();
-            return;
-        }
-
-        ioExecutor.execute(() -> {
-            File cacheDir = new File(getCacheDir(), "release_assets");
-            //noinspection ResultOfMethodCallIgnored
-            cacheDir.mkdirs();
-            File zipFile = new File(cacheDir, "7lite-assets.zip");
-
-            try {
-                notifyShellProgress(10, "Downloading 7lite-assets.zip...", "Single archive bootstrap", "Download");
-                downloadFileWithProgress(ASSET_ZIP_URL, zipFile, 10, 65, "7lite-assets.zip");
-
-                String expectedSha = fetchOptionalSha256(ASSET_ZIP_SHA_URL);
-                if (!expectedSha.isEmpty()) {
-                    notifyShellProgress(68, "Verifying checksum...", "7lite-assets.zip", "Verify");
-                    String actualSha = sha256Hex(zipFile);
-                    if (!expectedSha.equalsIgnoreCase(actualSha)) {
-                        throw new IllegalStateException("SHA-256 mismatch for 7lite-assets.zip");
-                    }
-                }
-
-                notifyShellProgress(72, "Extracting 7lite-assets.zip...", "Unpacking system files", "Extract");
-                File extractTarget = new File(getFilesDir(), "imagefs");
-                extractZipSafely(zipFile, extractTarget, 72, 90);
-
-                //noinspection ResultOfMethodCallIgnored
-                containerDir.mkdirs();
-                //noinspection ResultOfMethodCallIgnored
-                marker.createNewFile();
-
-                runOnUiThread(this::startDefaultContainerFlow);
-            } catch (Exception e) {
-                String msg = e.getMessage() != null ? e.getMessage() : "Extraction failed";
-                Log.e(TAG, "Single-ZIP bootstrap failed", e);
-                notifyShellError("Unable to install system files: " + msg);
-            }
+    private void runBootstrap() {
+        setSplashStatus("Preparing system files...");
+        ImageFsInstaller.installIfNeeded(this, () -> {
+            setSplashStatus("Installing components...");
+            checkForAndInstallAssetContents(this::ensureContainerAndLaunch);
         });
     }
 
-    private boolean hasAnyContainerContent(File dir) {
-        File[] files = dir.listFiles();
-        if (files == null) return false;
-        for (File f : files) {
-            if (!".provisioned_v1".equals(f.getName())) return true;
-        }
-        return false;
-    }
-
-    private void downloadFileWithProgress(String urlStr, File outFile, int startPct, int endPct, String label) throws Exception {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(urlStr);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "7lite-OS");
-
-            int code = conn.getResponseCode();
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return;
-            }
-            if (code < 200 || code >= 300) {
-                throw new IllegalStateException("HTTP " + code + " downloading " + label);
-            }
-
-            long total = conn.getContentLengthLong();
-            long readSoFar = 0;
-            byte[] buf = new byte[65536];
-
-            try (InputStream in = conn.getInputStream();
-                 OutputStream out = new FileOutputStream(outFile)) {
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                    readSoFar += n;
-                    int pct = total > 0
-                            ? startPct + (int) (((readSoFar * 100L) / total) * (endPct - startPct) / 100L)
-                            : startPct;
-                    String detail = String.format(Locale.US, "%.1f MB downloaded", readSoFar / (1024.0 * 1024.0));
-                    notifyShellProgress(pct, "Downloading " + label, detail, "Download");
-                }
-            }
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
-    private String fetchOptionalSha256(String shaUrl) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(shaUrl);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(10000);
-            conn.setReadTimeout(10000);
-            conn.setInstanceFollowRedirects(true);
-            if (conn.getResponseCode() != 200) return "";
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                String line = br.readLine();
-                if (line == null) return "";
-                return line.trim().split("\\s+")[0];
-            }
-        } catch (Exception ignored) {
-            return "";
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
-    private String sha256Hex(File file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        byte[] buf = new byte[65536];
-        try (InputStream in = new FileInputStream(file)) {
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                digest.update(buf, 0, n);
-            }
-        }
-        byte[] hash = digest.digest();
-        StringBuilder sb = new StringBuilder(hash.length * 2);
-        for (byte b : hash) sb.append(String.format(Locale.US, "%02x", b));
-        return sb.toString();
-    }
-
-    private void extractZipSafely(File zipFile, File destDir, int startPct, int endPct) throws Exception {
-        if (!zipFile.exists() || zipFile.length() == 0) return;
-        //noinspection ResultOfMethodCallIgnored
-        destDir.mkdirs();
-        String canonicalRoot = destDir.getCanonicalPath() + File.separator;
-        long totalBytes = Math.max(1L, zipFile.length());
-        long processed = 0;
-        byte[] buf = new byte[65536];
-
-        try (ZipInputStream zis = new ZipInputStream(new BufferedInputStream(new FileInputStream(zipFile)))) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                File out = new File(destDir, entry.getName());
-                String canonicalOut = out.getCanonicalPath();
-                if (!canonicalOut.startsWith(canonicalRoot) && !canonicalOut.equals(destDir.getCanonicalPath())) {
-                    throw new SecurityException("Blocked zip slip entry: " + entry.getName());
-                }
-                if (entry.isDirectory()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    out.mkdirs();
-                } else {
-                    File parent = out.getParentFile();
-                    if (parent != null) {
-                        //noinspection ResultOfMethodCallIgnored
-                        parent.mkdirs();
-                    }
-                    try (OutputStream fos = new FileOutputStream(out)) {
-                        int n;
-                        while ((n = zis.read(buf)) != -1) {
-                            fos.write(buf, 0, n);
-                        }
-                    }
-                }
-                processed += Math.max(1L, entry.getCompressedSize() > 0 ? entry.getCompressedSize() : 4096L);
-                int pct = startPct + (int) (Math.min(100L, (processed * 100L) / totalBytes) * (endPct - startPct) / 100L);
-                notifyShellProgress(pct, "Extracting system files...", entry.getName(), "Extract");
-                zis.closeEntry();
-            }
-        }
-    }
-
-    private void startDefaultContainerFlow() {
-        if (isBootstrappingContainer) return;
-        isBootstrappingContainer = true;
-
-        notifyShellProgress(
-                92,
-                "Preparing Wine & ImageFs...",
-                "Checking container prefix & Turnip + DXVK",
-                "Runtime"
-        );
-        ImageFsInstaller.installIfNeeded(this, () ->
-            checkForAndInstallAssetContents(() -> {
-                List<Container> containers = containerManager.getContainers();
-                if (containers != null && !containers.isEmpty()) {
-                    launchFirstContainer();
-                    return;
-                }
-
-                try {
-                    JSONObject spec = new JSONObject();
-                    spec.put("name", DEFAULT_CONTAINER_NAME);
-                    spec.put("wineVersion", WineInfo.MAIN_WINE_VERSION.identifier());
-
-                    containerManager.createContainerAsync(spec, contentsManager, container -> runOnUiThread(() -> {
-                        if (container != null) {
-                            launchFirstContainer();
-                        } else {
-                            isBootstrappingContainer = false;
-                            notifyContainerReady(1, null);
-                            Log.e(TAG, "Failed to auto-create default 7lite OS container");
-                        }
-                    }));
-                } catch (JSONException e) {
-                    isBootstrappingContainer = false;
-                    notifyContainerReady(1, null);
-                    Log.e(TAG, "Invalid default container JSON", e);
-                }
-            })
-        );
-    }
-
-    private void launchFirstContainer() {
+    private void ensureContainerAndLaunch() {
         List<Container> containers = containerManager.getContainers();
-        if (containers == null || containers.isEmpty()) {
-            isBootstrappingContainer = false;
-            notifyContainerReady(1, null);
+        if (containers != null && !containers.isEmpty()) {
+            launchDesktop(containers.get(0));
             return;
         }
 
-        Container active = containers.get(0);
-        File containerRoot = resolveContainerRootDir(active);
-        runOnUiThread(() -> {
-            rebindBridge(active.id, containerRoot);
-            notifyContainerReady(active.id, containerRoot);
-            maybePromptAllFilesAccess();
-        });
-    }
-
-    @Nullable
-    private File resolveContainerRootDir(@NonNull Container container) {
-        String[] methodNames = {"getRootDir", "getRootDirectory", "getContainerDir", "getDir"};
-        for (String name : methodNames) {
-            try {
-                Object value = container.getClass().getMethod(name).invoke(container);
-                if (value instanceof File) {
-                    return (File) value;
-                }
-            } catch (ReflectiveOperationException ignored) {
-            }
-        }
-        return new File(new File(getFilesDir(), "containers"), "container_" + container.id);
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private void rebindBridge(int containerId, @Nullable File containerRoot) {
-        if (win7WebView == null) return;
-        File root = containerRoot != null ? containerRoot : new File(getFilesDir(), "containers/default_7lite");
-        win7WebView.removeJavascriptInterface("Lite7Bridge");
-        win7WebView.addJavascriptInterface(new Lite7Bridge(this, containerId, root), "Lite7Bridge");
-    }
-
-    private void notifyShellProgress(int pct, String label, String detail, String stage) {
-        String js = "window.onAssetDownloadProgress && window.onAssetDownloadProgress("
-                + pct + ","
-                + JSONObject.quote(label) + ","
-                + JSONObject.quote(detail) + ","
-                + JSONObject.quote(stage) + ");";
-        evalJs(js);
-    }
-
-    private void notifyShellError(String message) {
-        String js = "window.onAssetDownloadError && window.onAssetDownloadError("
-                + JSONObject.quote(message) + ");";
-        evalJs(js);
-    }
-
-    private void notifyContainerReady(int containerId, @Nullable File containerRoot) {
-        if (!shellLoaded.get() || shellLoadFailed.get()) {
-            Log.w(TAG, "Skipping onContainerReady: Windows 7 shell is not loaded");
-            return;
-        }
-        JSONObject info = new JSONObject();
+        setSplashStatus("Creating desktop...");
         try {
-            info.put("containerId", DEFAULT_CONTAINER_NAME);
-            info.put("numericId", containerId);
-            info.put("driver", "Turnip + DXVK");
-            if (containerRoot != null) info.put("rootDir", containerRoot.getAbsolutePath());
-        } catch (Exception ignored) {
-        }
-        String js = "window.onContainerReady && window.onContainerReady("
-                + JSONObject.quote(info.toString()) + ");";
-        evalJs(js);
-    }
+            JSONObject spec = new JSONObject();
+            spec.put("name", DEFAULT_CONTAINER_NAME);
+            spec.put("wineVersion", WineInfo.MAIN_WINE_VERSION.identifier());
 
-    private void flushPendingJs() {
-        if (win7WebView == null || !shellLoaded.get() || shellLoadFailed.get()) return;
-        List<String> copy;
-        synchronized (pendingJsQueue) {
-            copy = new ArrayList<>(pendingJsQueue);
-            pendingJsQueue.clear();
-        }
-        for (String script : copy) {
-            win7WebView.evaluateJavascript(script, null);
-        }
-    }
-
-    private void evalJs(String js) {
-        runOnUiThread(() -> {
-            if (win7WebView == null || shellLoadFailed.get()) return;
-            if (!shellLoaded.get()) {
-                synchronized (pendingJsQueue) {
-                    pendingJsQueue.add(js);
+            containerManager.createContainerAsync(spec, contentsManager, container -> runOnUiThread(() -> {
+                if (container != null) {
+                    launchDesktop(container);
+                } else {
+                    Log.e(TAG, "Failed to auto-create default SmartX container");
+                    setSplashStatus("Setup failed. Please restart the app.");
                 }
-                return;
-            }
-            win7WebView.evaluateJavascript(js, null);
-        });
+            }));
+        } catch (JSONException e) {
+            Log.e(TAG, "Invalid default container JSON", e);
+            setSplashStatus("Setup failed. Please restart the app.");
+        }
+    }
+
+    private void launchDesktop(Container container) {
+        if (!desktopLaunched.compareAndSet(false, true)) return;
+
+        // Put the latest smartx-shell.exe into the container's C: drive.
+        setSplashStatus("Starting desktop...");
+        boolean shellReady = SmartXShell.install(this, container);
+        if (!shellReady) Log.w(TAG, "smartx-shell.exe not installed; desktop will start without taskbar");
+
+        Intent intent = new Intent(this, XServerDisplayActivity.class);
+        intent.putExtra("container_id", container.id);
+        startActivity(intent);
+        finish();
     }
 
     private void maybePromptAllFilesAccess() {
@@ -783,11 +413,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startSingleZipBootstrap();
-            } else {
-                startDefaultContainerFlow();
-            }
+            runBootstrap();
         }
     }
 
@@ -828,15 +454,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @Override
     public void onBackPressed() {
-        if (win7WebView != null && shellShown && shellLoaded.get()) {
-            if (win7WebView.canGoBack()) {
-                win7WebView.goBack();
-            } else {
-                finish();
-            }
-            return;
-        }
-
         if (drawerLayout != null) {
             FragmentManager fragmentManager = getSupportFragmentManager();
             List<Fragment> fragments = fragmentManager.getFragments();
@@ -853,22 +470,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         super.onBackPressed();
     }
 
-    @Override
-    protected void onDestroy() {
-        if (win7WebView != null) {
-            win7WebView.removeJavascriptInterface("Lite7Bridge");
-            ViewGroup parent = (ViewGroup) win7WebView.getParent();
-            if (parent != null) {
-                parent.removeView(win7WebView);
-            }
-            win7WebView.stopLoading();
-            win7WebView.destroy();
-            win7WebView = null;
-        }
-        ioExecutor.shutdownNow();
-        super.onDestroy();
-    }
-
     public void setOpenFileCallback(Callback<Uri> openFileCallback) {
         this.openFileCallback = openFileCallback;
     }
@@ -876,18 +477,14 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private boolean requestAppPermissions() {
         boolean hasWritePermission = ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
         boolean hasReadPermission = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
-        boolean hasManageStoragePermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager();
-
-        if (hasWritePermission && hasReadPermission && hasManageStoragePermission) {
-            return false;
-        }
 
         if (!hasWritePermission || !hasReadPermission) {
             String[] permissions = new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
             ActivityCompat.requestPermissions(this, permissions, PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE);
+            return true;
         }
 
-        return true;
+        return false;
     }
 
     @Override
@@ -1009,6 +606,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             ((TextView) dialog.findViewById(R.id.TVAppVersion)).setText(getString(R.string.version) + " " + pInfo.versionName);
 
             String creditsAndThirdPartyAppsHTML = String.join("<br />",
+                    "<b>SmartX Emulator</b> is built on open-source Winlator",
                     "Winlator was created by Brunodev85 (<a href=\"https://github.com/brunodev85\">Git</a>)",
                     "Winlator Cmod by <a href=\"https://github.com/coffincolors/winlator\">coffincolors</a>, <a href=\"https://github.com/Pipetto-crypto/winlator\">Pipetto-crypto</a>",
                     "Winlator Glibc by longjunyu2 (<a href=\"https://github.com/longjunyu2/winlator/\">Fork</a>)",
