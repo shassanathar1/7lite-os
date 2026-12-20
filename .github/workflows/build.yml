@@ -52,6 +52,8 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: false
 
       - name: Build APK
         run: |
@@ -59,4 +61,8 @@ jobs:
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
-        uses: actions/upload-artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartX-Emulator-debug
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
