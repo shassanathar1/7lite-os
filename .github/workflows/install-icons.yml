@@ -4,7 +4,7 @@ on:
     inputs:
       res_path:
         description: Path to res folder
-        default: app/src/main/res/
+        default: app/src/main/res
 permissions:
   contents: write
 jobs:
@@ -16,10 +16,12 @@ jobs:
         run: |
           RES="${{ inputs.res_path }}"
           test -d "$RES" || { echo "res folder not found: $RES"; exit 1; }
-          test -f smartx_icons.zip || { echo "smartx_icons.zip missing"; exit 1; }
+          ZIP=$(find . -iname 'smartx*icons*.zip' | head -1)
+          test -n "$ZIP" || { echo "No smartx icons zip found in repo"; ls -la; exit 1; }
+          echo "Using $ZIP"
           rm -f "$RES"/mipmap-*/ic_launcher*.webp "$RES"/mipmap-*/ic_launcher*.png "$RES"/mipmap-*/ic_launcher*.xml
-          unzip -o smartx_icons.zip -d "$RES"
-          rm smartx_icons.zip
+          unzip -o "$ZIP" -d "$RES"
+          rm "$ZIP"
       - name: Commit
         run: |
           git config user.name "github-actions"
