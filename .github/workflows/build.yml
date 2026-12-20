@@ -25,6 +25,7 @@ jobs:
             rm -rf app/src/main/cpp/sdl2
             git clone --depth 1 --branch release-2.30.9 https://github.com/libsdl-org/SDL.git app/src/main/cpp/sdl2
           fi
+          find app/src/main/cpp -name gradle-wrapper.jar -not -path "*/OpenXR-SDK/*" -delete
           ls app/src/main/cpp
 
       - name: Set up JDK 17
@@ -58,8 +59,4 @@ jobs:
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SmartX-Emulator-debug
-          path: app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
+        uses: actions/upload-artifact
