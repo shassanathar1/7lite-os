@@ -38,7 +38,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
     <application
-        android:label="7lite OS"
+        android:label="SmartX Emulator"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
@@ -98,58 +98,3 @@
         </activity>
 
         <activity
-            android:name="com.winlator.cmod.ControlsEditorActivity"
-            android:theme="@style/AppThemeFullscreen"
-            android:screenOrientation="sensorLandscape"
-            android:exported="false" />
-
-        <activity
-            android:name="com.winlator.cmod.ExternalControllerBindingsActivity"
-            android:theme="@style/AppTheme"
-            android:screenOrientation="sensor"
-            android:exported="false" />
-
-        <activity
-            android:name=".saves.CustomFilePickerActivity"
-            android:theme="@style/AppTheme"
-            android:screenOrientation="sensor"
-            android:exported="false" />
-
-        <!-- FileProvider for sharing files -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="com.winlator.cmod.tileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
-
-        <!-- Provider for Winlator’s DocumentProvider or similar usage -->
-        <provider
-            android:name=".core.WinlatorFilesProvider"
-            android:authorities="com.winlator.cmod.core.WinlatorFilesProvider"
-            android:exported="true"
-            android:grantUriPermissions="true"
-            android:permission="android.permission.MANAGE_DOCUMENTS">
-            <intent-filter>
-                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
-            </intent-filter>
-        </provider>
-
-        <activity
-            android:name=".restore.RestoreActivity"
-            android:process=":restore_process"
-            android:theme="@style/Theme.AppCompat.Light.NoActionBar"
-            android:exported="true" />
-
-        <meta-data
-            android:name="com.samsung.android.multidisplay.keep_process_alive"
-            android:value="false"/>
-        <meta-data
-            android:name="android.allow_multiple_resumed_activities"
-            android:value="true" />
-
-    </application>
-</manifest>
