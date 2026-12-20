@@ -10,9 +10,7 @@ buildscript {
     }
 }
 
-plugins {
-    id 'com.android.application'
-}
+apply plugin: 'com.android.application'
 
 tasks.register("prepareKotlinBuildScriptModel") {}
 
