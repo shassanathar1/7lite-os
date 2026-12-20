@@ -44,9 +44,3 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "ndk;27.0.12077973" "cmake;3.22.1"
-
-      - name: Build SmartX shell (smartx-shell.exe)
-        run: |
-          test -f shell/smartx-shell.c || { echo "shell/smartx-shell.c is missing"; exit 1; }
-          sudo apt-get update
-          s
