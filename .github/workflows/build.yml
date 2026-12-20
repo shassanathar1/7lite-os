@@ -41,6 +41,28 @@ jobs:
       - name: Remove duplicate baseline profiles
         run: find app/src/main -path '*assets/dexopt/baseline.prof*' -type f -delete || true
 
+      - name: Sanitize broken drawable PNGs
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF'
+          import glob, struct, zlib
+
+          def make_png(w=24, h=24):
+              def chunk(tag, data):
+                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              raw = b"".join(b"\x00" + b"\x00\x00\x00\x00" * w for _ in range(h))
+              return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+          for path in glob.glob("app/src/main/res/drawable/ab_gear_*.png"):
+              with open(path, "rb") as f:
+                  header = f.read(8)
+              if header != b"\x89PNG\r\n\x1a\n":
+                  print(f"Replacing invalid PNG: {path}")
+                  with open(path, "wb") as f:
+                      f.write(make_png())
+          EOF
+
       - name: Build release APK
         run: |
           set -euo pipefail
