@@ -1,0 +1,29 @@
+name: Install SmartX icons
+on:
+  workflow_dispatch:
+    inputs:
+      res_path:
+        description: Path to res folder
+        default: app/src/main/res
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract icons
+        run: |
+          RES="${{ inputs.res_path }}"
+          test -d "$RES" || { echo "res folder not found: $RES"; exit 1; }
+          test -f smartx_icons.zip || { echo "smartx_icons.zip missing"; exit 1; }
+          rm -f "$RES"/mipmap-*/ic_launcher*.webp "$RES"/mipmap-*/ic_launcher*.png "$RES"/mipmap-*/ic_launcher*.xml
+          unzip -o smartx_icons.zip -d "$RES"
+          rm smartx_icons.zip
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -m "Add SmartX launcher icons"
+          git push
