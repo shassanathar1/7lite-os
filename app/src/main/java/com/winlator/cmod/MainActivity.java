@@ -54,13 +54,19 @@ import com.winlator.cmod.saves.Save;
 import com.winlator.cmod.saves.SaveManager;
 import com.winlator.cmod.xenvironment.ImageFsInstaller;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -68,6 +74,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -80,6 +87,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     private static final String TAG = "MainActivity";
     private static final String DEFAULT_CONTAINER_NAME = "SmartX";
+
+    // The GitHub repo whose "latest" release holds manifest.json and the system files.
+    private static final String REPO_SLUG = "shassanathar1/SmartX-Emulator-";
+    private static final String RELEASE_TAG = "latest";
+    private static final String MANIFEST_URL =
+            "https://github.com/" + REPO_SLUG + "/releases/download/" + RELEASE_TAG + "/manifest.json";
 
     private DrawerLayout drawerLayout;
     public final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
@@ -95,10 +108,25 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     private final AtomicBoolean bootstrapStarted = new AtomicBoolean(false);
     private final AtomicBoolean desktopLaunched = new AtomicBoolean(false);
+    private volatile boolean isBootstrappingContainer = false;
     private TextView splashStatus;
+
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
 
     private boolean isDarkMode;
     private boolean allAccessFilesDialogDismissed = false;
+
+    private static final class AssetEntry {
+        final String fileName;
+        final String downloadUrl;
+        final String sha256;
+
+        AssetEntry(String fileName, String downloadUrl, String sha256) {
+            this.fileName = fileName;
+            this.downloadUrl = downloadUrl;
+            this.sha256 = sha256;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -139,11 +167,11 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return;
         }
 
-        // Normal start: splash -> setup (first time only) -> straight to the desktop.
+        // Normal start: splash -> download/setup (first time only) -> straight to the desktop.
         mountSplash();
         if (bootstrapStarted.compareAndSet(false, true)) {
             if (!requestAppPermissions()) {
-                runBootstrap();
+                startManifestAndBootstrap();
             }
         }
     }
@@ -157,15 +185,15 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         title.setTextColor(Color.WHITE);
         title.setTextSize(36f);
         title.setGravity(Gravity.CENTER);
-        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
-        root.addView(title, titleLp);
+        root.addView(title, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
         splashStatus = new TextView(this);
-        splashStatus.setText("Starting desktop...");
+        splashStatus.setText("Starting...");
         splashStatus.setTextColor(Color.parseColor("#22D3EE"));
         splashStatus.setTextSize(14f);
         splashStatus.setGravity(Gravity.CENTER);
+        splashStatus.setPadding(32, 0, 32, 0);
         FrameLayout.LayoutParams statusLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -207,39 +235,175 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
     }
 
-    private void runBootstrap() {
-        setSplashStatus("Preparing system files...");
-        ImageFsInstaller.installIfNeeded(this, () -> {
-            setSplashStatus("Installing components...");
-            checkForAndInstallAssetContents(this::ensureContainerAndLaunch);
-        });
-    }
+    // ---------------------------------------------------------------------------------
+    // First-run download of the split system files listed in manifest.json
+    // ---------------------------------------------------------------------------------
 
-    private void ensureContainerAndLaunch() {
-        List<Container> containers = containerManager.getContainers();
-        if (containers != null && !containers.isEmpty()) {
-            launchDesktop(containers.get(0));
+    private void startManifestAndBootstrap() {
+        File marker = new File(new File(getFilesDir(), "containers/default_7lite"), ".provisioned_v1");
+        if (marker.exists()) {
+            startDefaultContainerFlow();
             return;
         }
 
-        setSplashStatus("Creating desktop...");
-        try {
-            JSONObject spec = new JSONObject();
-            spec.put("name", DEFAULT_CONTAINER_NAME);
-            spec.put("wineVersion", WineInfo.MAIN_WINE_VERSION.identifier());
+        setSplashStatus("Checking for system files...");
+        ioExecutor.execute(() -> {
+            try {
+                List<AssetEntry> assets = fetchManifestAssets(MANIFEST_URL);
+                if (assets.isEmpty()) {
+                    // No manifest published: continue with whatever is bundled in the APK.
+                    runOnUiThread(this::startDefaultContainerFlow);
+                    return;
+                }
+                downloadAssetsSequentially(assets, 0, marker);
+            } catch (Exception e) {
+                String msg = e.getMessage() != null ? e.getMessage() : "unknown error";
+                Log.e(TAG, "Manifest check failed", e);
+                setSplashStatus("Could not download system files: " + msg
+                        + "\nCheck your internet connection and restart the app.");
+            }
+        });
+    }
 
-            containerManager.createContainerAsync(spec, contentsManager, container -> runOnUiThread(() -> {
-                if (container != null) {
-                    launchDesktop(container);
-                } else {
-                    Log.e(TAG, "Failed to auto-create default SmartX container");
+    private List<AssetEntry> fetchManifestAssets(String manifestUrl) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(manifestUrl);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(20000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", "SmartX-Emulator");
+
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return new ArrayList<>();
+            }
+            if (code < 200 || code >= 300) {
+                throw new IllegalStateException("HTTP " + code + " fetching manifest.json");
+            }
+
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+
+            JSONObject json = new JSONObject(sb.toString());
+            JSONArray arr = json.optJSONArray("assets");
+            List<AssetEntry> list = new ArrayList<>();
+            if (arr == null) return list;
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String fileName = item.optString("fileName", "");
+                String urlStr = item.optString("downloadUrl", "");
+                String sha256 = item.optString("sha256", "");
+                if (!fileName.isEmpty() && !urlStr.isEmpty()) {
+                    list.add(new AssetEntry(fileName, urlStr, sha256));
+                }
+            }
+            return list;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void downloadAssetsSequentially(List<AssetEntry> assets, int index, File marker) {
+        if (index >= assets.size()) {
+            try {
+                File dir = marker.getParentFile();
+                if (dir != null && !dir.exists()) //noinspection ResultOfMethodCallIgnored
+                    dir.mkdirs();
+                //noinspection ResultOfMethodCallIgnored
+                marker.createNewFile();
+            } catch (Exception ignored) {
+            }
+            runOnUiThread(this::startDefaultContainerFlow);
+            return;
+        }
+
+        AssetEntry entry = assets.get(index);
+        File target = new File(new File(getCacheDir(), "release_assets"), entry.fileName);
+        final int basePct = (index * 100) / assets.size();
+        final int spanPct = Math.max(1, 100 / assets.size());
+
+        ReleaseAssetDownloader.downloadAndVerify(
+                entry.downloadUrl,
+                target,
+                entry.sha256,
+                new ReleaseAssetDownloader.Listener() {
+                    @Override
+                    public void onProgress(int percent, long downloadedBytes, long totalBytes) {
+                        int scaled = percent >= 0 ? basePct + ((percent * spanPct) / 100) : basePct;
+                        setSplashStatus(String.format(
+                                Locale.US,
+                                "Downloading system files %d%%\n%s (%.1f MB)",
+                                scaled,
+                                entry.fileName,
+                                downloadedBytes / (1024.0 * 1024.0)
+                        ));
+                    }
+
+                    @Override
+                    public void onCompleted(File verifiedFile) {
+                        downloadAssetsSequentially(assets, index + 1, marker);
+                    }
+
+                    @Override
+                    public void onError(String reason) {
+                        Log.e(TAG, "Download failed for " + entry.fileName + ": " + reason);
+                        setSplashStatus("Download failed: " + entry.fileName + "\n" + reason
+                                + "\nCheck your internet connection and restart the app.");
+                    }
+                }
+        );
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Runtime install, default container, and launching the desktop
+    // ---------------------------------------------------------------------------------
+
+    private void startDefaultContainerFlow() {
+        if (isBootstrappingContainer) return;
+        isBootstrappingContainer = true;
+
+        setSplashStatus("Preparing SmartX runtime...");
+        ImageFsInstaller.installIfNeeded(this, () -> {
+            setSplashStatus("Installing components...");
+            checkForAndInstallAssetContents(() -> {
+                List<Container> containers = containerManager.getContainers();
+                if (containers != null && !containers.isEmpty()) {
+                    launchDesktop(containers.get(0));
+                    return;
+                }
+
+                setSplashStatus("Creating desktop...");
+                try {
+                    JSONObject spec = new JSONObject();
+                    spec.put("name", DEFAULT_CONTAINER_NAME);
+                    spec.put("wineVersion", WineInfo.MAIN_WINE_VERSION.identifier());
+
+                    containerManager.createContainerAsync(spec, contentsManager, container -> runOnUiThread(() -> {
+                        if (container != null) {
+                            launchDesktop(container);
+                        } else {
+                            isBootstrappingContainer = false;
+                            Log.e(TAG, "Failed to auto-create default SmartX container");
+                            setSplashStatus("Setup failed. Please restart the app.");
+                        }
+                    }));
+                } catch (JSONException e) {
+                    isBootstrappingContainer = false;
+                    Log.e(TAG, "Invalid default container JSON", e);
                     setSplashStatus("Setup failed. Please restart the app.");
                 }
-            }));
-        } catch (JSONException e) {
-            Log.e(TAG, "Invalid default container JSON", e);
-            setSplashStatus("Setup failed. Please restart the app.");
-        }
+            });
+        });
     }
 
     private void launchDesktop(Container container) {
@@ -413,7 +577,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
-            runBootstrap();
+            startManifestAndBootstrap();
         }
     }
 
@@ -468,6 +632,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
 
         super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        ioExecutor.shutdownNow();
+        super.onDestroy();
     }
 
     public void setOpenFileCallback(Callback<Uri> openFileCallback) {
