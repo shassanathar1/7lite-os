@@ -54,6 +54,13 @@ jobs:
             -o app/src/main/assets/smartx-shell.exe shell/smartx-shell.c
           ls -l app/src/main/assets/smartx-shell.exe
 
+      - name: Repair PNG resources
+        run: |
+          sudo apt-get install -y imagemagick
+          find app/src/main/res -path '*/drawable*' -name '*.png' ! -name '*.9.png' | while read -r f; do
+            convert "$f" -strip PNG32:"$f" 2>/dev/null || echo "skipped $f"
+          done
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -64,7 +71,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleRelease --stacktrace --console=plain > build.log 2>&1 || {
             echo "BUILD FAILED"
-            grep -E "error:|cannot find symbol|symbol:|location:" build.log | head -40 | while IFS= read -r line; do
+            grep -E "error:|ERROR:|cannot find symbol|symbol:|location:" build.log | head -40 | while IFS= read -r line; do
               echo "::error::${line}"
             done
             tail -30 build.log
