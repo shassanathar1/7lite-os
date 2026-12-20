@@ -1,39 +1,47 @@
-name: Build SmartX APK
-
+name: Build APK
 on:
-  push:
-    branches: [ main, master, cmod_bionic ]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag for APK and split assets (default: build-<run_number>)"
+        required: false
+        default: ""
+      update_latest_release:
+        description: "Also publish/update the floating 'latest' release for first-run downloads"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
 
-concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          submodules: false
+          lfs: true
 
       - name: Fetch native sources
         run: |
-          git submodule update --init --depth 1 app/src/main/cpp/OpenXR-SDK
-          if [ -z "$(ls -A app/src/main/cpp/sdl2 2>/dev/null)" ]; then
-            rm -rf app/src/main/cpp/sdl2
-            git clone --depth 1 --branch release-2.30.9 https://github.com/libsdl-org/SDL.git app/src/main/cpp/sdl2
-          fi
-          find app/src/main/cpp -name gradle-wrapper.jar -not -path "*/OpenXR-SDK/*" -delete
-          ls app/src/main/cpp
+          set -euo pipefail
+          rm -rf app/src/main/cpp/OpenXR-SDK app/src/main/cpp/sdl2
+          git clone https://github.com/KhronosGroup/OpenXR-SDK.git app/src/main/cpp/OpenXR-SDK
+          git -C app/src/main/cpp/OpenXR-SDK checkout 977f6675bc0057d5a54ed290cb5c71c699b1c0ab
+          git clone --depth 1 --branch release-2.32.8 https://github.com/libsdl-org/SDL.git app/src/main/cpp/sdl2
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - name: Stage heavy assets out of APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist_assets app/src/main/assets
+          find app/src/main/assets -type f -size +5M -print0 \
+            | xargs -0 -r mv -n -t dist_assets/
+          find app/src/main/jniLibs -type f -size +50M 2>/dev/null || true
+          ls -lh dist_assets || true
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
@@ -54,43 +62,138 @@ jobs:
             -o app/src/main/assets/smartx-shell.exe shell/smartx-shell.c
           ls -l app/src/main/assets/smartx-shell.exe
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
         with:
-          validate-wrappers: false
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
 
-      - name: Build APK
+      - name: Build slim debug APK
         run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace --console=plain > build.log 2>&1 || {
-            echo "BUILD FAILED"
-            grep -E "error:|cannot find symbol|symbol:|location:" build.log | head -40 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-            tail -30 build.log
+          set -euo pipefail
+          chmod +x gradlew
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon --stacktrace assembleDebug; then
+              exit 0
+            fi
+            echo "assembleDebug failed (attempt $attempt), retrying after 15s..."
+            sleep 15
+          done
+          echo "assembleDebug failed after 3 attempts" >&2
+          exit 1
+
+      - name: Check APK is actually slim
+        run: |
+          set -euo pipefail
+          APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
+          SIZE_MB=$(( $(stat -c%s "$APK_SRC") / 1024 / 1024 ))
+          echo "APK size: ${SIZE_MB} MB"
+          unzip -lv "$APK_SRC" | sort -k1 -nr > /tmp/apk_files.txt || true
+          head -15 /tmp/apk_files.txt
+          if [ "$SIZE_MB" -gt 120 ]; then
+            echo "APK is still too large (${SIZE_MB} MB > 120 MB)" >&2
             exit 1
-          }
-          tail -5 build.log
+          fi
 
-      - name: Prepare APK file
-        id: pack
+      - name: Package APK, checksums, and manifest.json
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
-          test -n "$APK" || { echo "No APK found"; exit 1; }
-          TAG="build-${{ github.run_number }}"
-          NAME="SmartX-Emulator-${TAG}.apk"
-          cp "$APK" "$NAME"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
-          ls -l "$NAME"
+          set -euo pipefail
+          TAG_NAME="${INPUT_TAG:-build-${RUN_NUMBER}}"
+          echo "TAG_NAME=$TAG_NAME" >> "$GITHUB_ENV"
+          export TAG_NAME
+          APK_SRC="$(find app/build/outputs/apk -path '*debug*' -name '*.apk' | head -1)"
+          test -n "$APK_SRC"
+          cp "$APK_SRC" SmartX-Emulator.apk
+          ls -lh SmartX-Emulator.apk
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          tag = os.environ["TAG_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          assets = []
+          dist_dir = pathlib.Path("dist_assets")
+          if dist_dir.exists():
+              for p in sorted(dist_dir.iterdir()):
+                  if not p.is_file():
+                      continue
+                  h = hashlib.sha256()
+                  with p.open("rb") as f:
+                      for chunk in iter(lambda: f.read(1 << 20), b""):
+                          h.update(chunk)
+                  digest = h.hexdigest()
+                  pathlib.Path(f"{p.name}.sha256").write_text(f"{digest}  {p.name}\n")
+                  assets.append({
+                      "fileName": p.name,
+                      "sizeBytes": p.stat().st_size,
+                      "sha256": digest,
+                      "downloadUrl": f"{base_url}/{p.name}",
+                  })
+          manifest = {"version": tag, "assets": assets}
+          pathlib.Path("manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+          ls -lh manifest.json
 
-      - name: Publish APK to Releases
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.pack.outputs.tag }}
-          name: SmartX Emulator ${{ steps.pack.outputs.tag }}
-          body: |
-            SmartX Emulator APK (debug-signed build).
-            Built from commit ${{ github.sha }} on branch ${{ github.ref_name }}.
-          files: ${{ steps.pack.outputs.name }}
-          target_commitish: ${{ github.sha }}
+      - name: Create or update tagged release and upload files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p release_upload
+          cp SmartX-Emulator.apk manifest.json release_upload/
+          shopt -s nullglob
+          for f in dist_assets/* *.sha256; do
+            cp "$f" release_upload/
+          done
+          if gh release view "$TAG_NAME" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release $TAG_NAME already exists - uploading assets with --clobber"
+            gh release upload "$TAG_NAME" release_upload/* --repo "$REPO" --clobber
+          else
+            gh release create "$TAG_NAME" release_upload/* \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --title "SmartX Emulator ${TAG_NAME}" \
+              --notes "SmartX Emulator APK (debug-signed) with split system files and SHA-256 manifest."
+          fi
+
+      - name: Publish or update floating latest release
+        if: inputs.update_latest_release == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, pathlib
+          repo = os.environ["REPO"]
+          data = json.loads(pathlib.Path("manifest.json").read_text())
+          for a in data.get("assets", []):
+              name = a.get("fileName", "")
+              if name:
+                  a["downloadUrl"] = f"https://github.com/{repo}/releases/download/latest/{name}"
+          data["version"] = "latest"
+          pathlib.Path("manifest.json").write_text(json.dumps(data, indent=2) + "\n")
+          PY
+          mkdir -p latest_upload
+          cp SmartX-Emulator.apk manifest.json latest_upload/
+          shopt -s nullglob
+          for f in dist_assets/* *.sha256; do
+            cp "$f" latest_upload/
+          done
+          if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release 'latest' exists - uploading with --clobber"
+            gh release upload latest latest_upload/* --repo "$REPO" --clobber
+          else
+            gh release create latest latest_upload/* \
+              --repo "$REPO" \
+              --target "$GITHUB_SHA" \
+              --title "SmartX Emulator (latest)" \
+              --notes "Floating release used by the app for first-run system file downloads."
+          fi
