@@ -1,4 +1,4 @@
-name: Build 7lite OS APK
+name: Build SmartX Emulator APK
 
 on:
   workflow_dispatch:
@@ -54,10 +54,10 @@ jobs:
           set -euo pipefail
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
           test -n "$APK"
-          cp "$APK" 7lite-os.apk
+          cp "$APK" smartx-emulator.apk
 
           TAG="latest"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "7lite OS Latest" --notes "Latest 7lite OS APK"
+            gh release create "$TAG" --title "SmartX Emulator Latest" --notes "Latest SmartX Emulator APK"
           fi
-          gh release upload "$TAG" 7lite-os.apk --clobber
+          gh release upload "$TAG" smartx-emulator.apk --clobber
