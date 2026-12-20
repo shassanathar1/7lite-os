@@ -30,6 +30,7 @@ jobs:
             git clone --depth 1 --branch release-2.30.9 https://github.com/libsdl-org/SDL.git app/src/main/cpp/sdl2
           fi
           find app/src/main/cpp -name gradle-wrapper.jar -not -path "*/OpenXR-SDK/*" -delete
+          ls app/src/main/cpp
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -51,52 +52,45 @@ jobs:
           mkdir -p app/src/main/assets
           x86_64-w64-mingw32-gcc -O2 -Wall -mwindows -s \
             -o app/src/main/assets/smartx-shell.exe shell/smartx-shell.c
-
-      - name: Repair PNG resources
-        run: |
-          sudo apt-get install -y imagemagick
-          find app/src/main/res -path '*/drawable*' -name '*.png' ! -name '*.9.png' | while read -r f; do
-            convert "$f" -strip PNG32:"$f" 2>/dev/null || echo "skipped $f"
-          done
+          ls -l app/src/main/assets/smartx-shell.exe
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           validate-wrappers: false
 
-      - name: Build release APK
+      - name: Build APK
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease --stacktrace --console=plain > build.log 2>&1 || {
-            grep -v '^[[:space:]]*at ' build.log > readable.log || true
-            {
-              echo "## Build failed"
-              echo '```'
-              grep -n -B2 -A12 -E "What went wrong|error:|ERROR:|Caused by" readable.log | head -90
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+          ./gradlew assembleDebug --stacktrace --console=plain > build.log 2>&1 || {
+            echo "BUILD FAILED"
+            grep -E "error:|cannot find symbol|symbol:|location:" build.log | head -40 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            tail -30 build.log
             exit 1
           }
           tail -5 build.log
 
-      - name: Prepare release file
+      - name: Prepare APK file
         id: pack
         run: |
-          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
-          test -n "$APK" || { echo "No release APK found"; exit 1; }
+          APK=$(find app/build/outputs/apk -name '*.apk' | head -1)
+          test -n "$APK" || { echo "No APK found"; exit 1; }
           TAG="build-${{ github.run_number }}"
           NAME="SmartX-Emulator-${TAG}.apk"
           cp "$APK" "$NAME"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          ls -l "$NAME"
 
-      - name: Publish GitHub Release
+      - name: Publish APK to Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.pack.outputs.tag }}
           name: SmartX Emulator ${{ steps.pack.outputs.tag }}
           body: |
-            SmartX Emulator release APK.
+            SmartX Emulator APK (debug-signed build).
             Built from commit ${{ github.sha }} on branch ${{ github.ref_name }}.
           files: ${{ steps.pack.outputs.name }}
           target_commitish: ${{ github.sha }}
