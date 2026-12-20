@@ -70,11 +70,19 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew assembleRelease --stacktrace --console=plain > build.log 2>&1 || {
-            echo "BUILD FAILED"
-            grep -E "error:|ERROR:|cannot find symbol|symbol:|location:" build.log | head -40 | while IFS= read -r line; do
-              echo "::error::${line}"
-            done
-            tail -30 build.log
+            grep -v '^[[:space:]]*at ' build.log > readable.log || true
+            {
+              echo "## Build failed"
+              echo '```'
+              grep -n -B2 -A12 -E "What went wrong|error:|ERROR:|Caused by" readable.log | head -90
+              echo '```'
+              echo "### Last lines"
+              echo '```'
+              tail -40 readable.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            MSG=$(grep -A8 "What went wrong" readable.log | head -12 | sed ':a;N;$!ba;s/\n/%0A/g')
+            echo "::error title=Gradle failure::${MSG}"
             exit 1
           }
           tail -5 build.log
