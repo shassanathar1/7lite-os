@@ -3,7 +3,7 @@
 </p>
 
 # SmartX Emulator 
-A lightweight Android app with a Windows 7-inspired desktop for running Windows (x86_64) applications with Wine and Box86/Box64.
+A lightweight Android app with a  desktop ui for running Exe (x86_64) applications with Wine and Box86/Box64.
 
 About
 
