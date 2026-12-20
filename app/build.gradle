@@ -5,7 +5,6 @@ buildscript {
         gradlePluginPortal()
     }
     dependencies {
-        // Adjust Gradle plugin versions if needed
         classpath 'com.android.tools.build:gradle:8.8.0'
         classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.0'
     }
@@ -27,10 +26,9 @@ android {
         minSdkVersion 26
         targetSdkVersion 28
 
-        versionCode 20
-        versionName "Cmod-v13.1"
+        versionCode 21
+        versionName "SmartX-v1.0"
 
-        // External native build from Winlator
         externalNativeBuild {
             cmake {
                 cppFlags ''
@@ -42,13 +40,11 @@ android {
         }
     }
 
-    // Java versions: Winlator uses Java 17, Termux-X11 used 1.9
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // Keep Winlator's buildTypes
     buildTypes {
         debug {
             minifyEnabled false
@@ -81,7 +77,6 @@ android {
 }
 
 dependencies {
-    // Winlator's dependencies
     implementation 'androidx.appcompat:appcompat:1.4.0'
     implementation 'androidx.preference:preference:1.2.1'
     implementation 'com.google.android.material:material:1.6.1'
