@@ -44,3 +44,37 @@ jobs:
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Build SmartX shell (smartx-shell.exe)
+        run: |
+          test -f shell/smartx-shell.c || { echo "shell/smartx-shell.c is missing"; exit 1; }
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          mkdir -p app/src/main/assets
+          x86_64-w64-mingw32-gcc -O2 -Wall -mwindows -s \
+            -o app/src/main/assets/smartx-shell.exe shell/smartx-shell.c
+          ls -l app/src/main/assets/smartx-shell.exe
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: false
+
+      - name: Build APK
+        run: |
+          chmod +x ./gradlew
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
+
+      - name: Show Java errors
+        if: failure()
+        run: |
+          echo "=== Java compile errors ==="
+          grep -n -A2 "error:" build.log | head -80 || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartX-Emulator-debug
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
