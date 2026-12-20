@@ -1,15 +1,13 @@
 name: Build SmartX APK1
 
 on:
-  push:
-    branches: [ main, master, cmod_bionic ]
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build1-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -92,7 +90,7 @@ jobs:
         run: |
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           test -n "$APK" || { echo "No release APK found"; exit 1; }
-          TAG="build-${{ github.run_number }}"
+          TAG="manual-${{ github.run_number }}"
           NAME="SmartX-Emulator-${TAG}.apk"
           cp "$APK" "$NAME"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -105,7 +103,7 @@ jobs:
           tag_name: ${{ steps.pack.outputs.tag }}
           name: SmartX Emulator ${{ steps.pack.outputs.tag }}
           body: |
-            SmartX Emulator release APK.
+            SmartX Emulator release APK (manual build).
             Built from commit ${{ github.sha }} on branch ${{ github.ref_name }}.
           files: ${{ steps.pack.outputs.name }}
           target_commitish: ${{ github.sha }}
