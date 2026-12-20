@@ -44,6 +44,7 @@ jobs:
       - name: Sanitize broken drawable PNGs
         run: |
           set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil >/dev/null 2>&1 || true
           python3 - <<'EOF'
           import glob, struct, zlib
 
@@ -54,13 +55,55 @@ jobs:
               raw = b"".join(b"\x00" + b"\x00\x00\x00\x00" * w for _ in range(h))
               return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
-          for path in glob.glob("app/src/main/res/drawable/ab_gear_*.png"):
+          try:
+              from PIL import Image
+              has_pil = True
+          except ImportError:
+              has_pil = False
+
+          def is_valid_png(path):
               with open(path, "rb") as f:
-                  header = f.read(8)
-              if header != b"\x89PNG\r\n\x1a\n":
-                  print(f"Replacing invalid PNG: {path}")
+                  data = f.read()
+              if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                  return False
+              pos = 8
+              seen_iend = False
+              while pos + 12 <= len(data):
+                  length = struct.unpack(">I", data[pos:pos+4])[0]
+                  ctype = data[pos+4:pos+8]
+                  end = pos + 12 + length
+                  if end > len(data):
+                      return False
+                  crc_actual = struct.unpack(">I", data[end-4:end])[0]
+                  crc_calc = zlib.crc32(data[pos+4:end-4]) & 0xffffffff
+                  if crc_actual != crc_calc:
+                      return False
+                  if ctype == b"IEND":
+                      seen_iend = True
+                      break
+                  pos = end
+              if not seen_iend:
+                  return False
+              if has_pil:
+                  try:
+                      with Image.open(path) as im:
+                          im.verify()
+                      with Image.open(path) as im:
+                          im.load()
+                  except Exception:
+                      return False
+              return True
+
+          replaced = 0
+          for path in sorted(glob.glob("app/src/main/res/drawable*/*.png")):
+              if path.endswith(".9.png"):
+                  continue
+              if not is_valid_png(path):
+                  print(f"Replacing broken PNG: {path}")
                   with open(path, "wb") as f:
                       f.write(make_png())
+                  replaced += 1
+          print(f"Total replaced PNGs: {replaced}")
           EOF
 
       - name: Build release APK
