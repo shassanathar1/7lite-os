@@ -1,4 +1,4 @@
-name: Build SmartX APK
+name: Build SmartX APK1
 
 on:
   push:
@@ -63,14 +63,15 @@ jobs:
       - name: Build APK
         run: |
           chmod +x ./gradlew
-          set -o pipefail
-          ./gradlew assembleDebug --stacktrace 2>&1 | tee build.log
-
-      - name: Show Java errors
-        if: failure()
-        run: |
-          echo "=== Java compile errors ==="
-          grep -n -A2 "error:" build.log | head -80 || true
+          ./gradlew assembleDebug --stacktrace --console=plain > build.log 2>&1 || {
+            echo "BUILD FAILED"
+            grep -E "error:|cannot find symbol|symbol:|location:" build.log | head -40 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            tail -30 build.log
+            exit 1
+          }
+          tail -5 build.log
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
