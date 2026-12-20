@@ -4,7 +4,7 @@ on:
     inputs:
       res_path:
         description: Path to res folder
-        default: app/src/main/res
+        default: app/src/main/res/
 permissions:
   contents: write
 jobs:
