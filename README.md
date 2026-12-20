@@ -2,12 +2,12 @@
 	<img src="logo.png" width="376" height="128" alt="SmartX Logo" />  
 </p>
 
-# 7lite OS
+# SmartX Emulator 
 A lightweight Android app with a Windows 7-inspired desktop for running Windows (x86_64) applications with Wine and Box86/Box64.
 
 About
 
-7lite OS is a fork of coffincolors/winlator (branch cmod_bionic), which builds on Winlator by brunodev85. It uses Wine and Box86/Box64 to run Windows programs on Android phones.
+SmartX is a fork of coffincolors/winlator (branch cmod_bionic), which builds on Winlator by brunodev85. It uses Wine and Box86/Box64 to run Windows programs on Android phones.
 
 The goal of this fork is a simpler experience: open the app and land straight on a Windows 7-style desktop, without setting up containers first.
 
@@ -31,6 +31,6 @@ This project inherits the license of its upstream, Winlator (see LICENSE). If yo
 
 Disclaimer
 
-7lite OS is an unofficial community project. It is not affiliated with or endorsed by Microsoft, the Wine project, or any hardware vendor. "Windows" is a trademark of Microsoft Corporation. The look and feel is inspired by Windows 7 but uses original artwork.
+SmartX is an unofficial community project. It is not affiliated with or endorsed by Microsoft, the Wine project, or any hardware vendor. "Windows" is a trademark of Microsoft Corporation. The look and feel is inspired by Windows 7 but uses original artwork.
 
 Thank you to all the people who believe in this project.
