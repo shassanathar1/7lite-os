@@ -235,111 +235,17 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
     }
 
+    
     // ---------------------------------------------------------------------------------
-    // First-run download of the split system files listed in manifest.json
+    // Start directly from the runtime bundled inside the APK.
+    // No manifest request and no external runtime downloads.
     // ---------------------------------------------------------------------------------
 
     private void startManifestAndBootstrap() {
-    setSplashStatus("Preparing bundled SmartX runtime...");
-    startDefaultContainerFlow();
-}
-        setSplashStatus("Checking for system files...");
-        ioExecutor.execute(() -> {
-            try {
-                List<AssetEntry> assets = fetchManifestAssets(MANIFEST_URL);
-                if (assets.isEmpty()) {
-                    // No manifest published: continue with whatever is bundled in the APK.
-                    runOnUiThread(this::startDefaultContainerFlow);
-                    return;
-                }
-                downloadAssetsSequentially(assets, 0, marker);
-            } catch (Exception e) {
-                String msg = e.getMessage() != null ? e.getMessage() : "unknown error";
-                Log.e(TAG, "Manifest check failed", e);
-                setSplashStatus("Could not download system files: " + msg
-                        + "\nCheck your internet connection and restart the app.");
-            }
-        });
+        setSplashStatus("Preparing bundled SmartX runtime...");
+        startDefaultContainerFlow();
     }
 
-    private List<AssetEntry> fetchManifestAssets(String manifestUrl) throws Exception {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(manifestUrl);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(20000);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "SmartX-Emulator");
-
-            int code = conn.getResponseCode();
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return new ArrayList<>();
-            }
-            if (code < 200 || code >= 300) {
-                throw new IllegalStateException("HTTP " + code + " fetching manifest.json");
-            }
-
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line);
-                }
-            }
-
-            JSONObject json = new JSONObject(sb.toString());
-            JSONArray arr = json.optJSONArray("assets");
-            List<AssetEntry> list = new ArrayList<>();
-            if (arr == null) return list;
-
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject item = arr.optJSONObject(i);
-                if (item == null) continue;
-                String fileName = item.optString("fileName", "");
-                String urlStr = item.optString("downloadUrl", "");
-                String sha256 = item.optString("sha256", "");
-                if (!fileName.isEmpty() && !urlStr.isEmpty()) {
-                    list.add(new AssetEntry(fileName, urlStr, sha256));
-                }
-            }
-            return list;
-        } finally {
-            if (conn != null) conn.disconnect();
-        }
-    }
-
-    private void downloadAssetsSequentially(List<AssetEntry> assets, int index, File marker) {
-        if (index >= assets.size()) {
-            try {
-                File dir = marker.getParentFile();
-                if (dir != null && !dir.exists()) //noinspection ResultOfMethodCallIgnored
-                    dir.mkdirs();
-                //noinspection ResultOfMethodCallIgnored
-                marker.createNewFile();
-            } catch (Exception ignored) {
-            }
-            runOnUiThread(this::startDefaultContainerFlow);
-            return;
-        }
-
-        AssetEntry entry = assets.get(index);
-        File target = new File(new File(getCacheDir(), "release_assets"), entry.fileName);
-        final int basePct = (index * 100) / assets.size();
-        final int spanPct = Math.max(1, 100 / assets.size());
-
-        ReleaseAssetDownloader.downloadAndVerify(
-                entry.downloadUrl,
-                target,
-                entry.sha256,
-                new ReleaseAssetDownloader.Listener() {
-                    @Override
-                    public void onProgress(int percent, long downloadedBytes, long totalBytes) {
-                        int scaled = percent >= 0 ? basePct + ((percent * spanPct) / 100) : basePct;
-                        setSplashStatus(String.format(
-                                Locale.US,
-                                "Downloading system files %d%%\n%s (%.1f MB)",
 
     // ---------------------------------------------------------------------------------
     // Runtime install, default container, and launching the desktop
