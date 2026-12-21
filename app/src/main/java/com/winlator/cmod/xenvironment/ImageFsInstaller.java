@@ -33,67 +33,145 @@ public abstract class ImageFsInstaller {
     private static final ExecutorService INSTALL_EXECUTOR =
             Executors.newSingleThreadExecutor();
 
-    /*
-     * All runtime archives must be inside:
-     * app/src/main/assets/
-     */
+    private static final String[] REQUIRED_ARCHIVES = {
+            "imagefs.txz",
+            "proton-9.0-x86_64.txz",
+            "proton-9.0-arm64ec.txz"
+    };
+
     private static boolean archiveExists(
-            Context context,
-            String fileName) {
+            Context context, String name) {
 
-        try (InputStream input =
-                     context.getAssets().open(fileName)) {
-
-            return input.read() >= 0;
-
-        } catch (IOException e) {
-            Log.e(TAG, "Bundled archive missing: " + fileName, e);
+        try (InputStream in = context.getAssets().open(name)) {
+            return in.read() >= 0;
+        } catch (Exception e) {
+            Log.e(TAG, "Missing APK runtime asset: " + name, e);
             return false;
         }
     }
 
-    /*
-     * Extract directly from APK assets.
-     * No cache or external download locations are used.
-     */
-    private static boolean extractArchive(
-            Context context,
-            String fileName,
-            File destination) {
-
-        Log.i(TAG, "Extracting APK asset: " + fileName);
-
-        return TarCompressorUtils.extract(
-                TarCompressorUtils.Type.XZ,
-                context,
-                fileName,
-                destination
-        );
+    private static boolean validateAssets(Context context) {
+        for (String name : REQUIRED_ARCHIVES) {
+            if (!archiveExists(context, name)) {
+                Log.e(TAG, "Required runtime unavailable: " + name);
+                return false;
+            }
+        }
+        return true;
     }
 
-    private static void resetContainerImgVersions(
-            Context context) {
+    private static boolean extractArchive(
+            Context context, String name, File destination) {
+
+        try {
+            if (!destination.exists() && !destination.mkdirs()) {
+                throw new IOException(
+                        "Cannot create: " + destination);
+            }
+
+            Log.i(TAG, "Extracting bundled archive: " + name);
+
+            boolean result = TarCompressorUtils.extract(
+                    TarCompressorUtils.Type.XZ,
+                    context,
+                    name,
+                    destination
+            );
+
+            if (!result) {
+                Log.e(TAG, "Extraction returned false: " + name);
+            }
+
+            return result;
+
+        } catch (Exception e) {
+            Log.e(TAG, "Extraction error: " + name, e);
+            return false;
+        }
+    }
+
+    private static boolean installWine(MainActivity activity) {
+
+        File root = ImageFs.find(activity).getRootDir();
+        File opt = new File(root, "opt");
+
+        if (!opt.exists() && !opt.mkdirs()) return false;
+
+        String[] versions = activity.getResources()
+                .getStringArray(R.array.wine_entries);
+
+        for (String version : versions) {
+
+            String archive = version + ".txz";
+
+            if (!archiveExists(activity, archive)) return false;
+
+            File destination = new File(opt, version);
+
+            if (destination.exists()) {
+                FileUtils.delete(destination);
+            }
+
+            if (!destination.mkdirs()) {
+                Log.e(TAG, "Cannot create Wine directory: " + version);
+                return false;
+            }
+
+            if (!extractArchive(activity, archive, destination)) {
+                return false;
+            }
+
+            File[] files = destination.listFiles();
+
+            if (files == null || files.length == 0) {
+                Log.e(TAG, "Wine extraction produced empty directory");
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void clearRoot(File root) throws IOException {
+
+        if (!root.exists()) {
+            if (!root.mkdirs()) {
+                throw new IOException("Cannot create imagefs");
+            }
+            return;
+        }
+
+        if (!root.isDirectory()) {
+            FileUtils.delete(root);
+
+            if (!root.mkdirs()) {
+                throw new IOException("Cannot recreate imagefs");
+            }
+            return;
+        }
+
+        File[] files = root.listFiles();
+
+        if (files == null) {
+            throw new IOException("Cannot read imagefs directory");
+        }
+
+        for (File file : files) {
+            if (file.getName().equals("home")) continue;
+            FileUtils.delete(file);
+        }
+    }
+
+    private static void resetContainerVersions(Context context) {
 
         ContainerManager manager = new ContainerManager(context);
 
         for (Container container : manager.getContainers()) {
 
-            String imgVersion = container.getExtra("imgVersion");
-            String wineVersion = container.getWineVersion();
+            String wine = container.getWineVersion();
 
-            if (imgVersion != null
-                    && !imgVersion.isEmpty()
-                    && WineInfo.isMainWineVersion(wineVersion)) {
-
-                try {
-                    if (Short.parseShort(imgVersion) <= 5) {
-                        container.putExtra(
-                                "wineprefixNeedsUpdate", "t"
-                        );
-                    }
-                } catch (NumberFormatException e) {
-                    Log.w(TAG, "Invalid container image version", e);
-                }
+            if (WineInfo.isMainWineVersion(wine)) {
+                container.putExtra("wineprefixNeedsUpdate", "t");
             }
 
             container.putExtra("imgVersion", null);
@@ -101,114 +179,29 @@ public abstract class ImageFsInstaller {
         }
     }
 
-    private static void removeProvisionMarker(Context context) {
+    private static boolean validateInstallation(MainActivity activity) {
 
-        File marker = new File(
-                new File(context.getFilesDir(),
-                        "containers/default_7lite"),
-                ".provisioned_v1"
-        );
+        ImageFs imageFs = ImageFs.find(activity);
 
-        if (marker.exists() && !marker.delete()) {
-            Log.w(TAG, "Could not remove provision marker");
-        }
-    }
-
-    private static void clearRootDir(File rootDir)
-            throws IOException {
-
-        if (!rootDir.exists()) {
-            if (!rootDir.mkdirs()) {
-                throw new IOException(
-                        "Cannot create imagefs directory"
-                );
-            }
-            return;
+        if (!imageFs.isValid()
+                || imageFs.getVersion() != LATEST_VERSION) {
+            return false;
         }
 
-        if (!rootDir.isDirectory()) {
-            FileUtils.delete(rootDir);
-
-            if (!rootDir.mkdirs()) {
-                throw new IOException(
-                        "Cannot recreate imagefs directory"
-                );
-            }
-            return;
-        }
-
-        File[] files = rootDir.listFiles();
-
-        if (files == null) {
-            throw new IOException(
-                    "Cannot read imagefs directory"
-            );
-        }
-
-        for (File file : files) {
-
-            if (file.isDirectory()
-                    && file.getName().equals("home")) {
-                continue;
-            }
-
-            FileUtils.delete(file);
-        }
-    }
-
-    private static boolean installWineFromAssets(
-            MainActivity activity) {
+        File opt = new File(
+                imageFs.getRootDir(), "opt");
 
         String[] versions = activity.getResources()
                 .getStringArray(R.array.wine_entries);
 
-        File rootDir = ImageFs.find(activity).getRootDir();
-
         for (String version : versions) {
 
-            String archiveName = version + ".txz";
+            File directory = new File(opt, version);
+            File[] files = directory.listFiles();
 
-            if (!archiveExists(activity, archiveName)) {
-                Log.e(TAG, "Missing bundled Wine archive: "
-                        + archiveName);
-                return false;
-            }
-
-            File optDir = new File(rootDir, "opt");
-
-            if (!optDir.exists() && !optDir.mkdirs()) {
-                Log.e(TAG, "Cannot create opt directory");
-                return false;
-            }
-
-            File destination = new File(optDir, version);
-
-            if (!destination.exists() && !destination.mkdirs()) {
-                Log.e(TAG, "Cannot create Wine directory: "
-                        + destination);
-                return false;
-            }
-
-            Log.i(TAG, "Installing bundled Wine: " + version);
-
-            boolean extracted = extractArchive(
-                    activity,
-                    archiveName,
-                    destination
-            );
-
-            if (!extracted) {
-                Log.e(TAG, "Wine extraction failed: "
-                        + archiveName);
-                return false;
-            }
-
-            File[] installedFiles = destination.listFiles();
-
-            if (installedFiles == null
-                    || installedFiles.length == 0) {
-
-                Log.e(TAG, "Wine directory is empty: " + version);
+            if (!directory.isDirectory()
+                    || files == null
+                    || files.length == 0) {
                 return false;
             }
         }
@@ -217,13 +210,9 @@ public abstract class ImageFsInstaller {
     }
 
     private static void installRuntime(
-            MainActivity activity,
-            Runnable onCompletion) {
+            MainActivity activity, Runnable completion) {
 
         AppUtils.keepScreenOn(activity);
-
-        ImageFs imageFs = ImageFs.find(activity);
-        File rootDir = imageFs.getRootDir();
 
         DownloadProgressDialog dialog =
                 new DownloadProgressDialog(activity);
@@ -235,225 +224,122 @@ public abstract class ImageFsInstaller {
             boolean success = false;
 
             try {
-
-                // Validate all APK archives before modifying existing files.
-                if (!archiveExists(activity, "imagefs.txz")) {
+                // Validate APK contents before touching installed files.
+                if (!validateAssets(activity)) {
                     throw new IOException(
-                            "Bundled imagefs.txz is missing"
-                    );
+                            "One or more bundled runtime archives are missing");
                 }
 
-                String[] wineVersions = activity.getResources()
-                        .getStringArray(R.array.wine_entries);
+                File root = ImageFs.find(activity).getRootDir();
 
-                for (String version : wineVersions) {
+                clearRoot(root);
 
-                    String archiveName = version + ".txz";
-
-                    if (!archiveExists(activity, archiveName)) {
-                        throw new IOException(
-                                "Bundled Wine archive missing: "
-                                        + archiveName
-                        );
-                    }
-                }
-
-                Log.i(TAG, "All bundled runtime archives verified");
-
-                clearRootDir(rootDir);
-
-                if (!rootDir.exists() && !rootDir.mkdirs()) {
+                if (!extractArchive(
+                        activity, "imagefs.txz", root)) {
                     throw new IOException(
-                            "Unable to create imagefs directory"
-                    );
+                            "Linux filesystem extraction failed");
                 }
 
-                // Extract main Linux filesystem directly from APK.
-                Log.i(TAG, "Extracting bundled imagefs.txz");
-
-                boolean mainExtracted = extractArchive(
-                        activity,
-                        "imagefs.txz",
-                        rootDir
-                );
-
-                if (!mainExtracted) {
+                if (!installWine(activity)) {
                     throw new IOException(
-                            "Main filesystem extraction failed"
-                    );
+                            "Wine runtime extraction failed");
                 }
 
-                Log.i(TAG, "Linux filesystem extracted");
-
-                // Install both bundled Wine versions.
-                if (!installWineFromAssets(activity)) {
-                    throw new IOException(
-                            "Wine runtime installation failed"
-                    );
-                }
-
-                Log.i(TAG, "Wine runtime installed");
+                ImageFs imageFs = ImageFs.find(activity);
 
                 imageFs.createImgVersionFile(LATEST_VERSION);
 
-                if (!imageFs.isValid()
-                        || imageFs.getVersion() != LATEST_VERSION) {
-
+                if (!validateInstallation(activity)) {
                     throw new IOException(
-                            "Installed filesystem validation failed"
-                    );
+                            "Installed runtime validation failed");
                 }
 
                 SettingsFragment.resetEmulatorsVersion(activity);
 
-                resetContainerImgVersions(activity);
+                resetContainerVersions(activity);
 
                 success = true;
 
-                Log.i(TAG,
-                        "SmartX APK-bundled runtime installation completed");
+                Log.i(TAG, "SmartX runtime installed successfully");
 
             } catch (Exception e) {
-
-                Log.e(TAG, "Runtime installation failed", e);
-
-                removeProvisionMarker(activity);
+                Log.e(TAG, "SmartX runtime installation failed", e);
             }
 
-            final boolean installationSucceeded = success;
+            final boolean result = success;
 
             dialog.closeOnUiThread();
 
-            if (installationSucceeded) {
+            activity.runOnUiThread(() -> {
 
-                if (onCompletion != null) {
-                    activity.runOnUiThread(onCompletion);
-                }
-
-            } else {
-
-                activity.runOnUiThread(() -> {
-
+                if (result) {
+                    if (completion != null) {
+                        completion.run();
+                    }
+                } else {
                     AppUtils.showToast(
                             activity,
                             R.string.unable_to_install_system_files
                     );
-
-                });
-            }
+                }
+            });
         });
     }
 
-    private static boolean wineInstallationValid(
-            Context context) {
-
-        File rootDir = ImageFs.find(context).getRootDir();
-
-        String[] versions = context.getResources()
-                .getStringArray(R.array.wine_entries);
-
-        for (String version : versions) {
-
-            File wineDir = new File(
-                    new File(rootDir, "opt"),
-                    version
-            );
-
-            File[] files = wineDir.listFiles();
-
-            if (!wineDir.isDirectory()
-                    || files == null
-                    || files.length == 0) {
-
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    public static void installFromAssets(
-            final MainActivity activity) {
-
+    public static void installFromAssets(MainActivity activity) {
         installRuntime(activity, null);
     }
 
     public static void installFromAssets(
-            final MainActivity activity,
-            final Runnable onCompletion) {
-
-        installRuntime(activity, onCompletion);
+            MainActivity activity, Runnable completion) {
+        installRuntime(activity, completion);
     }
 
-    public static void installIfNeeded(
-            final MainActivity activity) {
+    public static void installIfNeeded(MainActivity activity) {
 
-        ImageFs imageFs = ImageFs.find(activity);
-
-        if (!imageFs.isValid()
-                || imageFs.getVersion() < LATEST_VERSION
-                || !wineInstallationValid(activity)) {
-
+        if (!validateInstallation(activity)) {
             installFromAssets(activity);
         }
     }
 
     public static void installIfNeeded(
-            final MainActivity activity,
-            final Runnable onCompletion) {
+            MainActivity activity, Runnable completion) {
 
-        ImageFs imageFs = ImageFs.find(activity);
-
-        boolean valid =
-                imageFs.isValid()
-                && imageFs.getVersion() >= LATEST_VERSION
-                && wineInstallationValid(activity);
-
-        if (valid) {
-
-            if (onCompletion != null) {
-                onCompletion.run();
-            }
-
+        if (validateInstallation(activity)) {
+            if (completion != null) completion.run();
             return;
         }
+
+        ImageFs imageFs = ImageFs.find(activity);
 
         if (imageFs.isValid()
                 && imageFs.getVersion() < LATEST_VERSION) {
 
             String message = activity.getString(
-                    R.string.system_update_warning
-            );
+                    R.string.system_update_warning);
 
-            CharSequence formattedMessage;
+            CharSequence formatted;
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                formattedMessage = Html.fromHtml(
-                        message,
-                        Html.FROM_HTML_MODE_LEGACY
-                );
+                formatted = Html.fromHtml(
+                        message, Html.FROM_HTML_MODE_LEGACY);
             } else {
                 //noinspection deprecation
-                formattedMessage = Html.fromHtml(message);
+                formatted = Html.fromHtml(message);
             }
 
             new AlertDialog.Builder(activity)
                     .setTitle("System Files Update Required")
-                    .setMessage(formattedMessage)
+                    .setMessage(formatted)
                     .setCancelable(false)
-                    .setPositiveButton(
-                            "Continue",
+                    .setPositiveButton("Continue",
                             (dialog, which) ->
                                     installFromAssets(
-                                            activity,
-                                            onCompletion
-                                    )
-                    )
+                                            activity, completion))
                     .show();
 
         } else {
-
-            installFromAssets(activity, onCompletion);
+            installFromAssets(activity, completion);
         }
     }
 }
