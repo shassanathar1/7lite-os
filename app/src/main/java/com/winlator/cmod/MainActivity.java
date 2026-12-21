@@ -240,12 +240,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     // ---------------------------------------------------------------------------------
 
     private void startManifestAndBootstrap() {
-        File marker = new File(new File(getFilesDir(), "containers/default_7lite"), ".provisioned_v1");
-        if (marker.exists()) {
-            startDefaultContainerFlow();
-            return;
-        }
-
+    setSplashStatus("Preparing bundled SmartX runtime...");
+    startDefaultContainerFlow();
+}
         setSplashStatus("Checking for system files...");
         ioExecutor.execute(() -> {
             try {
