@@ -18,17 +18,31 @@ import com.winlator.cmod.core.FileUtils;
 import com.winlator.cmod.core.TarCompressorUtils;
 import com.winlator.cmod.core.WineInfo;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.IOException;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public abstract class ImageFsInstaller {
-
     private static final String TAG = "ImageFsInstaller";
 
     public static final byte LATEST_VERSION = 24;
+
+    private static final String MANIFEST_URL =
+            "https://github.com/shassanathar1/SmartX-Emulator-/releases/download/latest/manifest.json";
 
     private static final ExecutorService INSTALL_EXECUTOR =
             Executors.newSingleThreadExecutor();
@@ -39,72 +53,256 @@ public abstract class ImageFsInstaller {
             "proton-9.0-arm64ec.txz"
     };
 
-    private static boolean archiveExists(
-            Context context, String name) {
+    private static final class RuntimeAsset {
+        final String url;
+        final String sha256;
 
-        try (InputStream in = context.getAssets().open(name)) {
-            return in.read() >= 0;
-        } catch (Exception e) {
-            Log.e(TAG, "Missing APK runtime asset: " + name, e);
-            return false;
+        RuntimeAsset(String url, String sha256) {
+            this.url = url;
+            this.sha256 = sha256;
         }
     }
 
-    private static boolean validateAssets(Context context) {
-        for (String name : REQUIRED_ARCHIVES) {
-            if (!archiveExists(context, name)) {
-                Log.e(TAG, "Required runtime unavailable: " + name);
-                return false;
-            }
-        }
-        return true;
-    }
+    private static Map<String, RuntimeAsset> readManifest() throws Exception {
+        HttpURLConnection connection =
+                (HttpURLConnection) new URL(MANIFEST_URL).openConnection();
 
-    private static boolean extractArchive(
-            Context context, String name, File destination) {
+        connection.setConnectTimeout(30000);
+        connection.setReadTimeout(30000);
+        connection.setInstanceFollowRedirects(true);
+        connection.setRequestProperty("User-Agent", "SmartX-Emulator");
 
         try {
-            if (!destination.exists() && !destination.mkdirs()) {
+            int status = connection.getResponseCode();
+
+            if (status != HttpURLConnection.HTTP_OK) {
                 throw new IOException(
-                        "Cannot create: " + destination);
+                        "Manifest download failed. HTTP " + status);
             }
 
-            Log.i(TAG, "Extracting bundled archive: " + name);
+            StringBuilder json = new StringBuilder();
 
-            boolean result = TarCompressorUtils.extract(
-                    TarCompressorUtils.Type.XZ,
-                    context,
-                    name,
-                    destination
-            );
+            try (InputStream input = connection.getInputStream()) {
+                byte[] buffer = new byte[8192];
+                int count;
 
-            if (!result) {
-                Log.e(TAG, "Extraction returned false: " + name);
+                while ((count = input.read(buffer)) != -1) {
+                    json.append(new String(buffer, 0, count, "UTF-8"));
+                }
+            }
+
+            JSONObject root = new JSONObject(json.toString());
+            JSONArray assets = root.getJSONArray("assets");
+
+            Map<String, RuntimeAsset> result = new HashMap<>();
+
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject item = assets.getJSONObject(i);
+
+                String name = item.getString("name");
+                String url = item.getString("url");
+                String hash = item.getString("sha256")
+                        .toLowerCase(Locale.ROOT);
+
+                if (!url.startsWith("https://")) {
+                    throw new IOException("Invalid download URL: " + name);
+                }
+
+                if (!hash.matches("[0-9a-f]{64}")) {
+                    throw new IOException("Invalid SHA-256: " + name);
+                }
+
+                result.put(name, new RuntimeAsset(url, hash));
+            }
+
+            for (String name : REQUIRED_ARCHIVES) {
+                if (!result.containsKey(name)) {
+                    throw new IOException(
+                            "Required archive missing from manifest: " + name);
+                }
             }
 
             return result;
 
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static String calculateSha256(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+
+        try (InputStream input =
+                     new BufferedInputStream(new FileInputStream(file))) {
+
+            byte[] buffer = new byte[1024 * 1024];
+            int count;
+
+            while ((count = input.read(buffer)) != -1) {
+                digest.update(buffer, 0, count);
+            }
+        }
+
+        StringBuilder result = new StringBuilder();
+
+        for (byte value : digest.digest()) {
+            result.append(String.format(
+                    Locale.ROOT, "%02x", value & 0xff));
+        }
+
+        return result.toString();
+    }
+
+    private static Map<String, File> downloadArchives(
+            Context context) throws Exception {
+
+        Map<String, RuntimeAsset> manifest = readManifest();
+
+        File directory = new File(
+                context.getFilesDir(), "smartx-runtime-downloads");
+
+        if (!directory.isDirectory() && !directory.mkdirs()) {
+            throw new IOException(
+                    "Cannot create runtime download directory");
+        }
+
+        Map<String, File> downloaded = new HashMap<>();
+
+        for (String name : REQUIRED_ARCHIVES) {
+            RuntimeAsset asset = manifest.get(name);
+
+            File destination = new File(directory, name);
+            File partial = new File(directory, name + ".part");
+
+            // Reuse a previously downloaded archive only after
+            // verifying its complete SHA-256 checksum.
+            if (destination.isFile()
+                    && destination.length() > 0
+                    && calculateSha256(destination).equals(asset.sha256)) {
+
+                downloaded.put(name, destination);
+                continue;
+            }
+
+            if (destination.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                destination.delete();
+            }
+
+            if (partial.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                partial.delete();
+            }
+
+            Log.i(TAG, "Downloading runtime archive: " + name);
+
+            HttpURLConnection connection =
+                    (HttpURLConnection) new URL(asset.url).openConnection();
+
+            connection.setConnectTimeout(30000);
+            connection.setReadTimeout(120000);
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", "SmartX-Emulator");
+
+            try {
+                int status = connection.getResponseCode();
+
+                if (status != HttpURLConnection.HTTP_OK) {
+                    throw new IOException(
+                            "Download failed for " + name
+                                    + ". HTTP " + status);
+                }
+
+                try (InputStream input = new BufferedInputStream(
+                             connection.getInputStream());
+                     FileOutputStream output =
+                             new FileOutputStream(partial)) {
+
+                    byte[] buffer = new byte[1024 * 1024];
+                    int count;
+
+                    while ((count = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                    }
+
+                    output.flush();
+                    output.getFD().sync();
+                }
+
+            } finally {
+                connection.disconnect();
+            }
+
+            if (!partial.isFile()
+                    || partial.length() == 0
+                    || !calculateSha256(partial).equals(asset.sha256)) {
+
+                //noinspection ResultOfMethodCallIgnored
+                partial.delete();
+
+                throw new IOException(
+                        "SHA-256 verification failed for " + name);
+            }
+
+            if (!partial.renameTo(destination)) {
+                //noinspection ResultOfMethodCallIgnored
+                partial.delete();
+
+                throw new IOException(
+                        "Could not save downloaded archive: " + name);
+            }
+
+            downloaded.put(name, destination);
+
+            Log.i(TAG, "Verified runtime archive: " + name);
+        }
+
+        return downloaded;
+    }
+
+    private static boolean extractArchive(
+            File archive, File destination) {
+
+        try {
+            if (!destination.exists() && !destination.mkdirs()) {
+                return false;
+            }
+
+            Log.i(TAG, "Extracting: " + archive.getName());
+
+            return TarCompressorUtils.extract(
+                    TarCompressorUtils.Type.XZ,
+                    archive,
+                    destination
+            );
+
         } catch (Exception e) {
-            Log.e(TAG, "Extraction error: " + name, e);
+            Log.e(TAG, "Archive extraction failed", e);
             return false;
         }
     }
 
-    private static boolean installWine(MainActivity activity) {
+    private static boolean installWine(
+            MainActivity activity,
+            Map<String, File> archives) {
 
         File root = ImageFs.find(activity).getRootDir();
         File opt = new File(root, "opt");
 
-        if (!opt.exists() && !opt.mkdirs()) return false;
+        if (!opt.exists() && !opt.mkdirs()) {
+            return false;
+        }
 
         String[] versions = activity.getResources()
                 .getStringArray(R.array.wine_entries);
 
         for (String version : versions) {
+            File archive = archives.get(version + ".txz");
 
-            String archive = version + ".txz";
-
-            if (!archiveExists(activity, archive)) return false;
+            if (archive == null || !archive.isFile()) {
+                Log.e(TAG, "Missing Wine archive: " + version);
+                return false;
+            }
 
             File destination = new File(opt, version);
 
@@ -113,18 +311,17 @@ public abstract class ImageFsInstaller {
             }
 
             if (!destination.mkdirs()) {
-                Log.e(TAG, "Cannot create Wine directory: " + version);
                 return false;
             }
 
-            if (!extractArchive(activity, archive, destination)) {
+            if (!extractArchive(archive, destination)) {
                 return false;
             }
 
             File[] files = destination.listFiles();
 
             if (files == null || files.length == 0) {
-                Log.e(TAG, "Wine extraction produced empty directory");
+                Log.e(TAG, "Wine extraction produced an empty directory");
                 return false;
             }
         }
@@ -133,10 +330,9 @@ public abstract class ImageFsInstaller {
     }
 
     private static void clearRoot(File root) throws IOException {
-
         if (!root.exists()) {
             if (!root.mkdirs()) {
-                throw new IOException("Cannot create imagefs");
+                throw new IOException("Cannot create imagefs directory");
             }
             return;
         }
@@ -145,8 +341,9 @@ public abstract class ImageFsInstaller {
             FileUtils.delete(root);
 
             if (!root.mkdirs()) {
-                throw new IOException("Cannot recreate imagefs");
+                throw new IOException("Cannot recreate imagefs directory");
             }
+
             return;
         }
 
@@ -157,43 +354,39 @@ public abstract class ImageFsInstaller {
         }
 
         for (File file : files) {
-            if (file.getName().equals("home")) continue;
-            FileUtils.delete(file);
-        }
-    }
-
-  
-private static void resetContainerVersions(Context context) {
-
-    ContainerManager manager = new ContainerManager(context);
-
-    for (Container container : manager.getContainers()) {
-
-        String imgVersion = container.getExtra("imgVersion");
-        String wineVersion = container.getWineVersion();
-
-        if (imgVersion != null
-                && !imgVersion.isEmpty()
-                && WineInfo.isMainWineVersion(wineVersion)) {
-
-            try {
-                if (Short.parseShort(imgVersion) <= 5) {
-                    container.putExtra(
-                            "wineprefixNeedsUpdate", "t");
-                }
-            } catch (NumberFormatException e) {
-                Log.w(TAG, "Invalid image version", e);
+            if (!file.getName().equals("home")) {
+                FileUtils.delete(file);
             }
         }
-
-        container.putExtra("imgVersion", null);
-        container.saveData();
     }
-}
-  
+
+    private static void resetContainerVersions(Context context) {
+        ContainerManager manager = new ContainerManager(context);
+
+        for (Container container : manager.getContainers()) {
+            String imgVersion = container.getExtra("imgVersion");
+            String wineVersion = container.getWineVersion();
+
+            if (imgVersion != null
+                    && !imgVersion.isEmpty()
+                    && WineInfo.isMainWineVersion(wineVersion)) {
+
+                try {
+                    if (Short.parseShort(imgVersion) <= 5) {
+                        container.putExtra(
+                                "wineprefixNeedsUpdate", "t");
+                    }
+                } catch (NumberFormatException e) {
+                    Log.w(TAG, "Invalid image version", e);
+                }
+            }
+
+            container.putExtra("imgVersion", null);
+            container.saveData();
+        }
+    }
 
     private static boolean validateInstallation(MainActivity activity) {
-
         ImageFs imageFs = ImageFs.find(activity);
 
         if (!imageFs.isValid()
@@ -201,14 +394,12 @@ private static void resetContainerVersions(Context context) {
             return false;
         }
 
-        File opt = new File(
-                imageFs.getRootDir(), "opt");
+        File opt = new File(imageFs.getRootDir(), "opt");
 
         String[] versions = activity.getResources()
                 .getStringArray(R.array.wine_entries);
 
         for (String version : versions) {
-
             File directory = new File(opt, version);
             File[] files = directory.listFiles();
 
@@ -223,7 +414,8 @@ private static void resetContainerVersions(Context context) {
     }
 
     private static void installRuntime(
-            MainActivity activity, Runnable completion) {
+            MainActivity activity,
+            Runnable completion) {
 
         AppUtils.keepScreenOn(activity);
 
@@ -233,27 +425,26 @@ private static void resetContainerVersions(Context context) {
         dialog.show(R.string.installing_system_files);
 
         INSTALL_EXECUTOR.execute(() -> {
-
             boolean success = false;
 
+            Map<String, File> archives = null;
+
             try {
-                // Validate APK contents before touching installed files.
-                if (!validateAssets(activity)) {
-                    throw new IOException(
-                            "One or more bundled runtime archives are missing");
-                }
+                Log.i(TAG, "Starting SmartX runtime download");
+
+                archives = downloadArchives(activity);
 
                 File root = ImageFs.find(activity).getRootDir();
 
                 clearRoot(root);
 
                 if (!extractArchive(
-                        activity, "imagefs.txz", root)) {
+                        archives.get("imagefs.txz"), root)) {
                     throw new IOException(
                             "Linux filesystem extraction failed");
                 }
 
-                if (!installWine(activity)) {
+                if (!installWine(activity, archives)) {
                     throw new IOException(
                             "Wine runtime extraction failed");
                 }
@@ -277,6 +468,18 @@ private static void resetContainerVersions(Context context) {
 
             } catch (Exception e) {
                 Log.e(TAG, "SmartX runtime installation failed", e);
+
+            } finally {
+                // Remove downloaded compressed archives after a
+                // successful extraction to save internal storage.
+                if (success && archives != null) {
+                    for (File archive : archives.values()) {
+                        if (archive != null && archive.exists()) {
+                            //noinspection ResultOfMethodCallIgnored
+                            archive.delete();
+                        }
+                    }
+                }
             }
 
             final boolean result = success;
@@ -284,16 +487,21 @@ private static void resetContainerVersions(Context context) {
             dialog.closeOnUiThread();
 
             activity.runOnUiThread(() -> {
-
                 if (result) {
                     if (completion != null) {
                         completion.run();
                     }
                 } else {
-                    AppUtils.showToast(
-                            activity,
-                            R.string.unable_to_install_system_files
-                    );
+                    new AlertDialog.Builder(activity)
+                            .setTitle("SmartX setup failed")
+                            .setMessage(
+                                    "SmartX could not download or install " +
+                                    "its system files. Check your internet " +
+                                    "connection and available storage, " +
+                                    "then restart the app.")
+                            .setPositiveButton(
+                                    android.R.string.ok, null)
+                            .show();
                 }
             });
         });
@@ -304,22 +512,25 @@ private static void resetContainerVersions(Context context) {
     }
 
     public static void installFromAssets(
-            MainActivity activity, Runnable completion) {
+            MainActivity activity,
+            Runnable completion) {
         installRuntime(activity, completion);
     }
 
     public static void installIfNeeded(MainActivity activity) {
-
         if (!validateInstallation(activity)) {
             installFromAssets(activity);
         }
     }
 
     public static void installIfNeeded(
-            MainActivity activity, Runnable completion) {
+            MainActivity activity,
+            Runnable completion) {
 
         if (validateInstallation(activity)) {
-            if (completion != null) completion.run();
+            if (completion != null) {
+                completion.run();
+            }
             return;
         }
 
@@ -345,7 +556,8 @@ private static void resetContainerVersions(Context context) {
                     .setTitle("System Files Update Required")
                     .setMessage(formatted)
                     .setCancelable(false)
-                    .setPositiveButton("Continue",
+                    .setPositiveButton(
+                            "Continue",
                             (dialog, which) ->
                                     installFromAssets(
                                             activity, completion))
