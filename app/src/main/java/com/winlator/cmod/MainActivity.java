@@ -340,26 +340,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                         setSplashStatus(String.format(
                                 Locale.US,
                                 "Downloading system files %d%%\n%s (%.1f MB)",
-                                scaled,
-                                entry.fileName,
-                                downloadedBytes / (1024.0 * 1024.0)
-                        ));
-                    }
-
-                    @Override
-                    public void onCompleted(File verifiedFile) {
-                        downloadAssetsSequentially(assets, index + 1, marker);
-                    }
-
-                    @Override
-                    public void onError(String reason) {
-                        Log.e(TAG, "Download failed for " + entry.fileName + ": " + reason);
-                        setSplashStatus("Download failed: " + entry.fileName + "\n" + reason
-                                + "\nCheck your internet connection and restart the app.");
-                    }
-                }
-        );
-    }
 
     // ---------------------------------------------------------------------------------
     // Runtime install, default container, and launching the desktop
