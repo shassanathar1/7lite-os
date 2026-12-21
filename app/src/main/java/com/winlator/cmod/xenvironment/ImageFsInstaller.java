@@ -41,8 +41,8 @@ public abstract class ImageFsInstaller {
 
     public static final byte LATEST_VERSION = 24;
 
-    private static final String MANIFEST_URL =
-            "https://github.com/shassanathar1/SmartX-Emulator-/releases/download/latest/manifest.json";
+   private static final String MANIFEST_URL =
+    "https://github.com/shassanathar1/SmartX-Emulator-/releases/download/latest/latest-manifest.json";
 
     private static final ExecutorService INSTALL_EXECUTOR =
             Executors.newSingleThreadExecutor();
