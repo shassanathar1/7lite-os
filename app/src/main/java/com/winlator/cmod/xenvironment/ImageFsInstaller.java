@@ -162,22 +162,35 @@ public abstract class ImageFsInstaller {
         }
     }
 
-    private static void resetContainerVersions(Context context) {
+  
+private static void resetContainerVersions(Context context) {
 
-        ContainerManager manager = new ContainerManager(context);
+    ContainerManager manager = new ContainerManager(context);
 
-        for (Container container : manager.getContainers()) {
+    for (Container container : manager.getContainers()) {
 
-            String wine = container.getWineVersion();
+        String imgVersion = container.getExtra("imgVersion");
+        String wineVersion = container.getWineVersion();
 
-            if (WineInfo.isMainWineVersion(wine)) {
-                container.putExtra("wineprefixNeedsUpdate", "t");
+        if (imgVersion != null
+                && !imgVersion.isEmpty()
+                && WineInfo.isMainWineVersion(wineVersion)) {
+
+            try {
+                if (Short.parseShort(imgVersion) <= 5) {
+                    container.putExtra(
+                            "wineprefixNeedsUpdate", "t");
+                }
+            } catch (NumberFormatException e) {
+                Log.w(TAG, "Invalid image version", e);
             }
-
-            container.putExtra("imgVersion", null);
-            container.saveData();
         }
+
+        container.putExtra("imgVersion", null);
+        container.saveData();
     }
+}
+  
 
     private static boolean validateInstallation(MainActivity activity) {
 
