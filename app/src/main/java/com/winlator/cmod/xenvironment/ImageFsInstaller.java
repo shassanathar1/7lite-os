@@ -23,7 +23,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicLong;
 
 public abstract class ImageFsInstaller {
 
@@ -34,40 +33,13 @@ public abstract class ImageFsInstaller {
     private static final ExecutorService INSTALL_EXECUTOR =
             Executors.newSingleThreadExecutor();
 
-    private static File getDownloadedArchive(
-            Context context, String fileName) {
-
-        // Current SmartX download location.
-        File cacheFile = new File(
-                new File(context.getCacheDir(), "release_assets"),
-                fileName
-        );
-
-        if (cacheFile.isFile() && cacheFile.length() > 0) {
-            return cacheFile;
-        }
-
-        // Persistent location, supported for future builds.
-        File persistentFile = new File(
-                new File(context.getFilesDir(), "release_assets"),
-                fileName
-        );
-
-        if (persistentFile.isFile() && persistentFile.length() > 0) {
-            return persistentFile;
-        }
-
-        return null;
-    }
-
+    /*
+     * All runtime archives must be inside:
+     * app/src/main/assets/
+     */
     private static boolean archiveExists(
-            Context context, String fileName) {
-
-        File downloaded = getDownloadedArchive(context, fileName);
-
-        if (downloaded != null) {
-            return true;
-        }
+            Context context,
+            String fileName) {
 
         try (InputStream input =
                      context.getAssets().open(fileName)) {
@@ -75,29 +47,19 @@ public abstract class ImageFsInstaller {
             return input.read() >= 0;
 
         } catch (IOException e) {
-            Log.e(TAG, "Archive not found: " + fileName, e);
+            Log.e(TAG, "Bundled archive missing: " + fileName, e);
             return false;
         }
     }
 
+    /*
+     * Extract directly from APK assets.
+     * No cache or external download locations are used.
+     */
     private static boolean extractArchive(
             Context context,
             String fileName,
             File destination) {
-
-        File downloaded = getDownloadedArchive(context, fileName);
-
-        if (downloaded != null) {
-
-            Log.i(TAG, "Extracting downloaded file: "
-                    + downloaded.getAbsolutePath());
-
-            return TarCompressorUtils.extract(
-                    TarCompressorUtils.Type.XZ,
-                    downloaded,
-                    destination
-            );
-        }
 
         Log.i(TAG, "Extracting APK asset: " + fileName);
 
@@ -139,6 +101,61 @@ public abstract class ImageFsInstaller {
         }
     }
 
+    private static void removeProvisionMarker(Context context) {
+
+        File marker = new File(
+                new File(context.getFilesDir(),
+                        "containers/default_7lite"),
+                ".provisioned_v1"
+        );
+
+        if (marker.exists() && !marker.delete()) {
+            Log.w(TAG, "Could not remove provision marker");
+        }
+    }
+
+    private static void clearRootDir(File rootDir)
+            throws IOException {
+
+        if (!rootDir.exists()) {
+            if (!rootDir.mkdirs()) {
+                throw new IOException(
+                        "Cannot create imagefs directory"
+                );
+            }
+            return;
+        }
+
+        if (!rootDir.isDirectory()) {
+            FileUtils.delete(rootDir);
+
+            if (!rootDir.mkdirs()) {
+                throw new IOException(
+                        "Cannot recreate imagefs directory"
+                );
+            }
+            return;
+        }
+
+        File[] files = rootDir.listFiles();
+
+        if (files == null) {
+            throw new IOException(
+                    "Cannot read imagefs directory"
+            );
+        }
+
+        for (File file : files) {
+
+            if (file.isDirectory()
+                    && file.getName().equals("home")) {
+                continue;
+            }
+
+            FileUtils.delete(file);
+        }
+    }
+
     private static boolean installWineFromAssets(
             MainActivity activity) {
 
@@ -152,7 +169,8 @@ public abstract class ImageFsInstaller {
             String archiveName = version + ".txz";
 
             if (!archiveExists(activity, archiveName)) {
-                Log.e(TAG, "Missing Wine archive: " + archiveName);
+                Log.e(TAG, "Missing bundled Wine archive: "
+                        + archiveName);
                 return false;
             }
 
@@ -171,7 +189,7 @@ public abstract class ImageFsInstaller {
                 return false;
             }
 
-            Log.i(TAG, "Installing Wine: " + version);
+            Log.i(TAG, "Installing bundled Wine: " + version);
 
             boolean extracted = extractArchive(
                     activity,
@@ -180,62 +198,22 @@ public abstract class ImageFsInstaller {
             );
 
             if (!extracted) {
-                Log.e(TAG, "Wine extraction failed: " + archiveName);
+                Log.e(TAG, "Wine extraction failed: "
+                        + archiveName);
                 return false;
             }
 
             File[] installedFiles = destination.listFiles();
 
-            if (installedFiles == null || installedFiles.length == 0) {
+            if (installedFiles == null
+                    || installedFiles.length == 0) {
+
                 Log.e(TAG, "Wine directory is empty: " + version);
                 return false;
             }
         }
 
         return true;
-    }
-
-    private static void clearRootDir(File rootDir) {
-
-        if (!rootDir.exists()) {
-            if (!rootDir.mkdirs()) {
-                Log.e(TAG, "Cannot create imagefs directory");
-            }
-            return;
-        }
-
-        if (!rootDir.isDirectory()) {
-            FileUtils.delete(rootDir);
-            rootDir.mkdirs();
-            return;
-        }
-
-        File[] files = rootDir.listFiles();
-
-        if (files == null) return;
-
-        for (File file : files) {
-
-            if (file.isDirectory()
-                    && file.getName().equals("home")) {
-                continue;
-            }
-
-            FileUtils.delete(file);
-        }
-    }
-
-    private static void removeProvisionMarker(Context context) {
-
-        File marker = new File(
-                new File(context.getFilesDir(),
-                        "containers/default_7lite"),
-                ".provisioned_v1"
-        );
-
-        if (marker.exists() && !marker.delete()) {
-            Log.w(TAG, "Could not remove provision marker");
-        }
     }
 
     private static void installRuntime(
@@ -258,10 +236,10 @@ public abstract class ImageFsInstaller {
 
             try {
 
-                // Validate all required archives before clearing anything.
+                // Validate all APK archives before modifying existing files.
                 if (!archiveExists(activity, "imagefs.txz")) {
                     throw new IOException(
-                            "imagefs.txz is missing"
+                            "Bundled imagefs.txz is missing"
                     );
                 }
 
@@ -274,12 +252,13 @@ public abstract class ImageFsInstaller {
 
                     if (!archiveExists(activity, archiveName)) {
                         throw new IOException(
-                                "Missing Wine archive: " + archiveName
+                                "Bundled Wine archive missing: "
+                                        + archiveName
                         );
                     }
                 }
 
-                Log.i(TAG, "All required archives are available");
+                Log.i(TAG, "All bundled runtime archives verified");
 
                 clearRootDir(rootDir);
 
@@ -289,80 +268,32 @@ public abstract class ImageFsInstaller {
                     );
                 }
 
-                // Calculate progress from extracted archive entries.
-                File mainArchive = getDownloadedArchive(
-                        activity, "imagefs.txz"
+                // Extract main Linux filesystem directly from APK.
+                Log.i(TAG, "Extracting bundled imagefs.txz");
+
+                boolean mainExtracted = extractArchive(
+                        activity,
+                        "imagefs.txz",
+                        rootDir
                 );
-
-                final long archiveSize =
-                        mainArchive != null
-                                ? mainArchive.length()
-                                : 1L;
-
-                final long expectedSize = Math.max(
-                        1L,
-                        (long) (archiveSize * (100.0f / 22.0f))
-                );
-
-                AtomicLong extractedBytes = new AtomicLong();
-
-                Log.i(TAG, "Extracting main Linux filesystem");
-
-                boolean mainExtracted;
-
-                if (mainArchive != null) {
-
-                    mainExtracted = TarCompressorUtils.extract(
-                            TarCompressorUtils.Type.XZ,
-                            mainArchive,
-                            rootDir,
-                            (file, size) -> {
-
-                                if (size > 0) {
-                                    long total =
-                                            extractedBytes.addAndGet(size);
-
-                                    int progress = (int) Math.min(
-                                            95,
-                                            (total * 100L) / expectedSize
-                                    );
-
-                                    activity.runOnUiThread(
-                                            () -> dialog.setProgress(progress)
-                                    );
-                                }
-
-                                return file;
-                            }
-                    );
-
-                } else {
-
-                    mainExtracted = TarCompressorUtils.extract(
-                            TarCompressorUtils.Type.XZ,
-                            activity,
-                            "imagefs.txz",
-                            rootDir
-                    );
-                }
 
                 if (!mainExtracted) {
                     throw new IOException(
-                            "Main Linux filesystem extraction failed"
+                            "Main filesystem extraction failed"
                     );
                 }
 
-                Log.i(TAG, "Linux filesystem extracted successfully");
+                Log.i(TAG, "Linux filesystem extracted");
 
+                // Install both bundled Wine versions.
                 if (!installWineFromAssets(activity)) {
                     throw new IOException(
                             "Wine runtime installation failed"
                     );
                 }
 
-                Log.i(TAG, "Wine runtime installed successfully");
+                Log.i(TAG, "Wine runtime installed");
 
-                // Create version marker only after successful extraction.
                 imageFs.createImgVersionFile(LATEST_VERSION);
 
                 if (!imageFs.isValid()
@@ -379,7 +310,8 @@ public abstract class ImageFsInstaller {
 
                 success = true;
 
-                Log.i(TAG, "SmartX runtime installation completed");
+                Log.i(TAG,
+                        "SmartX APK-bundled runtime installation completed");
 
             } catch (Exception e) {
 
@@ -412,7 +344,8 @@ public abstract class ImageFsInstaller {
         });
     }
 
-    private static boolean wineInstallationValid(Context context) {
+    private static boolean wineInstallationValid(
+            Context context) {
 
         File rootDir = ImageFs.find(context).getRootDir();
 
