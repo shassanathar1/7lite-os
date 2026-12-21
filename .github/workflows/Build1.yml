@@ -241,6 +241,47 @@ jobs:
           ls -lh "$APK_SRC"
 
       
+      - name: Prepare APK and empty manifest
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+
+          # Export TAG_NAME for Python in this same step.
+          export TAG_NAME="${INPUT_TAG:-build-${RUN_NUMBER}}"
+
+          # Also make it available to later workflow steps.
+          echo "TAG_NAME=$TAG_NAME" >> "$GITHUB_ENV"
+
+          APK_SRC="$(find app/build/outputs/apk \
+            -path '*debug*' \
+            -name '*.apk' \
+            | head -n 1)"
+
+          test -n "$APK_SRC"
+          test -s "$APK_SRC"
+
+          cp "$APK_SRC" SmartX-Emulator.apk
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          manifest = {
+              "version": os.environ["TAG_NAME"],
+              "assets": []
+          }
+
+          Path("manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n"
+          )
+          PY
+
+          echo "Release contains APK-bundled runtime only."
+          ls -lh SmartX-Emulator.apk manifest.json
+
       - name: Create or update tagged release
         env:
           GH_TOKEN: ${{ github.token }}
