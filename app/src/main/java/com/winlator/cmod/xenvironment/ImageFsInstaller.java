@@ -1,51 +1,137 @@
+
 package com.winlator.cmod.xenvironment;
 
 import android.app.AlertDialog;
 import android.content.Context;
-import android.net.Uri;
 import android.os.Build;
 import android.text.Html;
 import android.util.Log;
-
-import androidx.appcompat.app.AppCompatActivity;
 
 import com.winlator.cmod.MainActivity;
 import com.winlator.cmod.R;
 import com.winlator.cmod.SettingsFragment;
 import com.winlator.cmod.container.Container;
 import com.winlator.cmod.container.ContainerManager;
-import com.winlator.cmod.contents.ContentProfile;
-import com.winlator.cmod.contents.ContentsManager;
 import com.winlator.cmod.core.AppUtils;
 import com.winlator.cmod.core.DownloadProgressDialog;
 import com.winlator.cmod.core.FileUtils;
-import com.winlator.cmod.core.PreloaderDialog;
 import com.winlator.cmod.core.TarCompressorUtils;
 import com.winlator.cmod.core.WineInfo;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.util.ArrayList;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 public abstract class ImageFsInstaller {
+
+    private static final String TAG = "ImageFsInstaller";
+
     public static final byte LATEST_VERSION = 24;
 
-    private static void resetContainerImgVersions(Context context) {
+    private static final ExecutorService INSTALL_EXECUTOR =
+            Executors.newSingleThreadExecutor();
+
+    private static File getDownloadedArchive(
+            Context context, String fileName) {
+
+        // Current SmartX download location.
+        File cacheFile = new File(
+                new File(context.getCacheDir(), "release_assets"),
+                fileName
+        );
+
+        if (cacheFile.isFile() && cacheFile.length() > 0) {
+            return cacheFile;
+        }
+
+        // Persistent location, supported for future builds.
+        File persistentFile = new File(
+                new File(context.getFilesDir(), "release_assets"),
+                fileName
+        );
+
+        if (persistentFile.isFile() && persistentFile.length() > 0) {
+            return persistentFile;
+        }
+
+        return null;
+    }
+
+    private static boolean archiveExists(
+            Context context, String fileName) {
+
+        File downloaded = getDownloadedArchive(context, fileName);
+
+        if (downloaded != null) {
+            return true;
+        }
+
+        try (InputStream input =
+                     context.getAssets().open(fileName)) {
+
+            return input.read() >= 0;
+
+        } catch (IOException e) {
+            Log.e(TAG, "Archive not found: " + fileName, e);
+            return false;
+        }
+    }
+
+    private static boolean extractArchive(
+            Context context,
+            String fileName,
+            File destination) {
+
+        File downloaded = getDownloadedArchive(context, fileName);
+
+        if (downloaded != null) {
+
+            Log.i(TAG, "Extracting downloaded file: "
+                    + downloaded.getAbsolutePath());
+
+            return TarCompressorUtils.extract(
+                    TarCompressorUtils.Type.XZ,
+                    downloaded,
+                    destination
+            );
+        }
+
+        Log.i(TAG, "Extracting APK asset: " + fileName);
+
+        return TarCompressorUtils.extract(
+                TarCompressorUtils.Type.XZ,
+                context,
+                fileName,
+                destination
+        );
+    }
+
+    private static void resetContainerImgVersions(
+            Context context) {
+
         ContainerManager manager = new ContainerManager(context);
+
         for (Container container : manager.getContainers()) {
+
             String imgVersion = container.getExtra("imgVersion");
             String wineVersion = container.getWineVersion();
-            if (!imgVersion.isEmpty() && WineInfo.isMainWineVersion(wineVersion) && Short.parseShort(imgVersion) <= 5) {
-                container.putExtra("wineprefixNeedsUpdate", "t");
+
+            if (imgVersion != null
+                    && !imgVersion.isEmpty()
+                    && WineInfo.isMainWineVersion(wineVersion)) {
+
+                try {
+                    if (Short.parseShort(imgVersion) <= 5) {
+                        container.putExtra(
+                                "wineprefixNeedsUpdate", "t"
+                        );
+                    }
+                } catch (NumberFormatException e) {
+                    Log.w(TAG, "Invalid container image version", e);
+                }
             }
 
             container.putExtra("imgVersion", null);
@@ -53,178 +139,388 @@ public abstract class ImageFsInstaller {
         }
     }
 
-    public static void installWineFromAssets(final MainActivity activity) {
-        String[] versions = activity.getResources().getStringArray(R.array.wine_entries);
+    private static boolean installWineFromAssets(
+            MainActivity activity) {
+
+        String[] versions = activity.getResources()
+                .getStringArray(R.array.wine_entries);
+
         File rootDir = ImageFs.find(activity).getRootDir();
+
         for (String version : versions) {
-            File outFile = new File(rootDir, "/opt/" + version);
-            outFile.mkdirs();
-            TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, activity, version + ".txz", outFile);
+
+            String archiveName = version + ".txz";
+
+            if (!archiveExists(activity, archiveName)) {
+                Log.e(TAG, "Missing Wine archive: " + archiveName);
+                return false;
+            }
+
+            File optDir = new File(rootDir, "opt");
+
+            if (!optDir.exists() && !optDir.mkdirs()) {
+                Log.e(TAG, "Cannot create opt directory");
+                return false;
+            }
+
+            File destination = new File(optDir, version);
+
+            if (!destination.exists() && !destination.mkdirs()) {
+                Log.e(TAG, "Cannot create Wine directory: "
+                        + destination);
+                return false;
+            }
+
+            Log.i(TAG, "Installing Wine: " + version);
+
+            boolean extracted = extractArchive(
+                    activity,
+                    archiveName,
+                    destination
+            );
+
+            if (!extracted) {
+                Log.e(TAG, "Wine extraction failed: " + archiveName);
+                return false;
+            }
+
+            File[] installedFiles = destination.listFiles();
+
+            if (installedFiles == null || installedFiles.length == 0) {
+                Log.e(TAG, "Wine directory is empty: " + version);
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static void clearRootDir(File rootDir) {
+
+        if (!rootDir.exists()) {
+            if (!rootDir.mkdirs()) {
+                Log.e(TAG, "Cannot create imagefs directory");
+            }
+            return;
+        }
+
+        if (!rootDir.isDirectory()) {
+            FileUtils.delete(rootDir);
+            rootDir.mkdirs();
+            return;
+        }
+
+        File[] files = rootDir.listFiles();
+
+        if (files == null) return;
+
+        for (File file : files) {
+
+            if (file.isDirectory()
+                    && file.getName().equals("home")) {
+                continue;
+            }
+
+            FileUtils.delete(file);
         }
     }
 
-    public static void installFromAssets(final MainActivity activity) {
+    private static void removeProvisionMarker(Context context) {
+
+        File marker = new File(
+                new File(context.getFilesDir(),
+                        "containers/default_7lite"),
+                ".provisioned_v1"
+        );
+
+        if (marker.exists() && !marker.delete()) {
+            Log.w(TAG, "Could not remove provision marker");
+        }
+    }
+
+    private static void installRuntime(
+            MainActivity activity,
+            Runnable onCompletion) {
+
         AppUtils.keepScreenOn(activity);
+
         ImageFs imageFs = ImageFs.find(activity);
         File rootDir = imageFs.getRootDir();
 
-        SettingsFragment.resetEmulatorsVersion(activity);
+        DownloadProgressDialog dialog =
+                new DownloadProgressDialog(activity);
 
-        final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
         dialog.show(R.string.installing_system_files);
-        Executors.newSingleThreadExecutor().execute(() -> {
-            clearRootDir(rootDir);
-            final byte compressionRatio = 22;
-            final long contentLength = (long)(FileUtils.getSize(activity, "imagefs.txz") * (100.0f / compressionRatio));
-            AtomicLong totalSizeRef = new AtomicLong();
 
-            boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, activity, "imagefs.txz", rootDir, (file, size) -> {
-                if (size > 0) {
-                    long totalSize = totalSizeRef.addAndGet(size);
-                    final int progress = (int)(((float)totalSize / contentLength) * 100);
-                    activity.runOnUiThread(() -> dialog.setProgress(progress));
+        INSTALL_EXECUTOR.execute(() -> {
+
+            boolean success = false;
+
+            try {
+
+                // Validate all required archives before clearing anything.
+                if (!archiveExists(activity, "imagefs.txz")) {
+                    throw new IOException(
+                            "imagefs.txz is missing"
+                    );
                 }
-                return file;
-            });
 
-            if (success) {
-                installWineFromAssets(activity);
-//                installGuestLibs(activity); // If evshim.tzst ends up being used
+                String[] wineVersions = activity.getResources()
+                        .getStringArray(R.array.wine_entries);
+
+                for (String version : wineVersions) {
+
+                    String archiveName = version + ".txz";
+
+                    if (!archiveExists(activity, archiveName)) {
+                        throw new IOException(
+                                "Missing Wine archive: " + archiveName
+                        );
+                    }
+                }
+
+                Log.i(TAG, "All required archives are available");
+
+                clearRootDir(rootDir);
+
+                if (!rootDir.exists() && !rootDir.mkdirs()) {
+                    throw new IOException(
+                            "Unable to create imagefs directory"
+                    );
+                }
+
+                // Calculate progress from extracted archive entries.
+                File mainArchive = getDownloadedArchive(
+                        activity, "imagefs.txz"
+                );
+
+                final long archiveSize =
+                        mainArchive != null
+                                ? mainArchive.length()
+                                : 1L;
+
+                final long expectedSize = Math.max(
+                        1L,
+                        (long) (archiveSize * (100.0f / 22.0f))
+                );
+
+                AtomicLong extractedBytes = new AtomicLong();
+
+                Log.i(TAG, "Extracting main Linux filesystem");
+
+                boolean mainExtracted;
+
+                if (mainArchive != null) {
+
+                    mainExtracted = TarCompressorUtils.extract(
+                            TarCompressorUtils.Type.XZ,
+                            mainArchive,
+                            rootDir,
+                            (file, size) -> {
+
+                                if (size > 0) {
+                                    long total =
+                                            extractedBytes.addAndGet(size);
+
+                                    int progress = (int) Math.min(
+                                            95,
+                                            (total * 100L) / expectedSize
+                                    );
+
+                                    activity.runOnUiThread(
+                                            () -> dialog.setProgress(progress)
+                                    );
+                                }
+
+                                return file;
+                            }
+                    );
+
+                } else {
+
+                    mainExtracted = TarCompressorUtils.extract(
+                            TarCompressorUtils.Type.XZ,
+                            activity,
+                            "imagefs.txz",
+                            rootDir
+                    );
+                }
+
+                if (!mainExtracted) {
+                    throw new IOException(
+                            "Main Linux filesystem extraction failed"
+                    );
+                }
+
+                Log.i(TAG, "Linux filesystem extracted successfully");
+
+                if (!installWineFromAssets(activity)) {
+                    throw new IOException(
+                            "Wine runtime installation failed"
+                    );
+                }
+
+                Log.i(TAG, "Wine runtime installed successfully");
+
+                // Create version marker only after successful extraction.
                 imageFs.createImgVersionFile(LATEST_VERSION);
+
+                if (!imageFs.isValid()
+                        || imageFs.getVersion() != LATEST_VERSION) {
+
+                    throw new IOException(
+                            "Installed filesystem validation failed"
+                    );
+                }
+
+                SettingsFragment.resetEmulatorsVersion(activity);
+
                 resetContainerImgVersions(activity);
+
+                success = true;
+
+                Log.i(TAG, "SmartX runtime installation completed");
+
+            } catch (Exception e) {
+
+                Log.e(TAG, "Runtime installation failed", e);
+
+                removeProvisionMarker(activity);
             }
-            else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+
+            final boolean installationSucceeded = success;
 
             dialog.closeOnUiThread();
+
+            if (installationSucceeded) {
+
+                if (onCompletion != null) {
+                    activity.runOnUiThread(onCompletion);
+                }
+
+            } else {
+
+                activity.runOnUiThread(() -> {
+
+                    AppUtils.showToast(
+                            activity,
+                            R.string.unable_to_install_system_files
+                    );
+
+                });
+            }
         });
     }
 
-    public static void installFromAssets(final MainActivity activity, final Runnable onCompletion) {
-        AppUtils.keepScreenOn(activity);
-        ImageFs imageFs = ImageFs.find(activity);
-        File rootDir = imageFs.getRootDir();
+    private static boolean wineInstallationValid(Context context) {
 
-        SettingsFragment.resetEmulatorsVersion(activity);
+        File rootDir = ImageFs.find(context).getRootDir();
 
-        final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
-        dialog.show(R.string.installing_system_files);
-        Executors.newSingleThreadExecutor().execute(() -> {
-            clearRootDir(rootDir);
-            final byte compressionRatio = 24;
-            final long contentLength = (long)(FileUtils.getSize(activity, "imagefs.txz") * (100.0f / compressionRatio));
-            AtomicLong totalSizeRef = new AtomicLong();
+        String[] versions = context.getResources()
+                .getStringArray(R.array.wine_entries);
 
-            boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, activity, "imagefs.txz", rootDir, (file, size) -> {
-                if (size > 0) {
-                    long totalSize = totalSizeRef.addAndGet(size);
-                    final int progress = (int)(((float)totalSize / contentLength) * 100);
-                    activity.runOnUiThread(() -> dialog.setProgress(progress));
-                }
-                return file;
-            });
+        for (String version : versions) {
 
+            File wineDir = new File(
+                    new File(rootDir, "opt"),
+                    version
+            );
 
+            File[] files = wineDir.listFiles();
 
-            if (success) {
-                installWineFromAssets(activity);
-//                installGuestLibs(activity); // If evshim.tzst ends up being used
-                imageFs.createImgVersionFile(LATEST_VERSION);
-                resetContainerImgVersions(activity);
+            if (!wineDir.isDirectory()
+                    || files == null
+                    || files.length == 0) {
+
+                return false;
             }
-            else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+        }
 
-            dialog.closeOnUiThread();
+        return true;
+    }
+
+    public static void installFromAssets(
+            final MainActivity activity) {
+
+        installRuntime(activity, null);
+    }
+
+    public static void installFromAssets(
+            final MainActivity activity,
+            final Runnable onCompletion) {
+
+        installRuntime(activity, onCompletion);
+    }
+
+    public static void installIfNeeded(
+            final MainActivity activity) {
+
+        ImageFs imageFs = ImageFs.find(activity);
+
+        if (!imageFs.isValid()
+                || imageFs.getVersion() < LATEST_VERSION
+                || !wineInstallationValid(activity)) {
+
+            installFromAssets(activity);
+        }
+    }
+
+    public static void installIfNeeded(
+            final MainActivity activity,
+            final Runnable onCompletion) {
+
+        ImageFs imageFs = ImageFs.find(activity);
+
+        boolean valid =
+                imageFs.isValid()
+                && imageFs.getVersion() >= LATEST_VERSION
+                && wineInstallationValid(activity);
+
+        if (valid) {
+
             if (onCompletion != null) {
-                activity.runOnUiThread(onCompletion);
+                onCompletion.run();
             }
-        });
-    }
 
-    public static void installIfNeeded(final MainActivity activity) {
-        ImageFs imageFs = ImageFs.find(activity);
-        if (!imageFs.isValid() || imageFs.getVersion() < LATEST_VERSION) installFromAssets(activity);
-    }
-
-    public static void installIfNeeded(final MainActivity activity, final Runnable onCompletion) {
-        ImageFs imageFs = ImageFs.find(activity);
-
-        // Fresh Install. The imagefs is not valid/doesn't exist.
-        if (!imageFs.isValid()) {
-            // Silently install without showing a warning dialog.
-            installFromAssets(activity, onCompletion);
+            return;
         }
-        // Update. The imagefs exists but is an old version.
-        else if (imageFs.getVersion() < LATEST_VERSION) {
-            // Show the warning dialog because the user is updating.
-            String htmlMessageString = activity.getString(R.string.system_update_warning);
+
+        if (imageFs.isValid()
+                && imageFs.getVersion() < LATEST_VERSION) {
+
+            String message = activity.getString(
+                    R.string.system_update_warning
+            );
+
             CharSequence formattedMessage;
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                formattedMessage = Html.fromHtml(htmlMessageString, Html.FROM_HTML_MODE_LEGACY);
+                formattedMessage = Html.fromHtml(
+                        message,
+                        Html.FROM_HTML_MODE_LEGACY
+                );
             } else {
                 //noinspection deprecation
-                formattedMessage = Html.fromHtml(htmlMessageString);
+                formattedMessage = Html.fromHtml(message);
             }
+
             new AlertDialog.Builder(activity)
                     .setTitle("System Files Update Required")
                     .setMessage(formattedMessage)
                     .setCancelable(false)
-                    .setPositiveButton("Continue", (dialog, which) -> {
-                        installFromAssets(activity, onCompletion);
-                    })
+                    .setPositiveButton(
+                            "Continue",
+                            (dialog, which) ->
+                                    installFromAssets(
+                                            activity,
+                                            onCompletion
+                                    )
+                    )
                     .show();
-        }
-        // Already Up-to-Date.
-        else if (onCompletion != null) {
-            onCompletion.run();
+
+        } else {
+
+            installFromAssets(activity, onCompletion);
         }
     }
-
-    private static void clearOptDir(File optDir) {
-        File[] files = optDir.listFiles();
-        if (files != null) {
-            for (File file : files) {
-                if (file.getName().equals("installed-wine")) continue;
-                FileUtils.delete(file);
-            }
-        }
-    }
-
-    private static void clearRootDir(File rootDir) {
-        if (rootDir.isDirectory()) {
-            File[] files = rootDir.listFiles();
-            if (files != null) {
-                for (File file : files) {
-                    if (file.isDirectory()) {
-                        String name = file.getName();
-                        if (name.equals("home")) {
-                            continue;
-                        }
-                    }
-                    FileUtils.delete(file);
-                }
-            }
-        }
-        else rootDir.mkdirs();
-    }
-
-    private static void installGuestLibs(Context ctx) {
-        final String ASSET_TAR = "evshim.tzst";          // ➊  add this to assets/
-        File imagefs = new File(ctx.getFilesDir(), "imagefs");
-        // ➋  Unpack straight into imagefs, preserving relative paths.
-        try (InputStream in  = ctx.getAssets().open(ASSET_TAR)) {
-            TarCompressorUtils.extract(
-                    TarCompressorUtils.Type.ZSTD,      // you said .tzst
-                    in, imagefs);                      // helper already exists in the project
-        } catch (IOException e) {
-            Log.e("ImageFsInstaller", "evshim deploy failed", e);
-            return;
-        }
-
-        // ➌  Make sure the new libs are world-readable / executable
-        chmod(new File(imagefs, "lib/libevshim.so"));
-        chmod(new File(imagefs, "lib/libSDL2.so"));
-        chmod(new File(imagefs, "lib/libSDL2-2.0.so"));
-        chmod(new File(imagefs, "lib/libSDL2-2.0.so.0"));
-    }
-    private static void chmod(File f) { if (f.exists()) FileUtils.chmod(f, 0755);}
 }
